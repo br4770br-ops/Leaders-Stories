@@ -54,7 +54,7 @@ export const PortraitLightboxModal: React.FC<PortraitLightboxModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-black/92 backdrop-blur-xl flex flex-col justify-between select-none overflow-y-auto"
+      className="fixed inset-0 z-[70] bg-black/95 flex flex-col justify-between select-none overflow-y-auto touch-scroll animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label={`${char.name} Portrait Viewer`}
@@ -116,7 +116,7 @@ export const PortraitLightboxModal: React.FC<PortraitLightboxModalProps> = ({
                 fallbackTitle={char.name}
                 loading="eager"
                 framing={activeLook?.framing}
-                className="w-full max-h-[50dvh] aspect-[3/4] object-cover object-top transition-all duration-300"
+                className="w-full max-h-[50dvh] aspect-[3/4] object-cover object-top transition-opacity duration-200"
               />
             </div>
           </div>

@@ -50,7 +50,7 @@ export const YoursModal: React.FC<YoursModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#050812] text-white overflow-y-auto touch-scroll">
+    <div className="fixed inset-0 z-50 bg-[#050812] text-white overflow-y-auto touch-scroll animate-view-enter">
       {/* Subtle Classic Sapphire Backdrop */}
       <div
         className="pointer-events-none fixed inset-0 opacity-75"
@@ -118,7 +118,7 @@ export const YoursModal: React.FC<YoursModalProps> = ({
             return (
               <article
                 key={girl.id}
-                className="group rounded-3xl overflow-hidden bg-[#0A1020] border border-sky-300/20 hover:border-sky-300/45 shadow-[0_14px_34px_rgba(2,8,24,0.55)] transition flex flex-col"
+                className="group rounded-3xl overflow-hidden bg-[#0A1020] border border-sky-300/20 hover:border-sky-300/45 shadow-[0_14px_34px_rgba(2,8,24,0.55)] transition-colors duration-200 flex flex-col"
               >
                 {/* Full-bleed Portrait Header (Clickable to Fullscreen Lightbox) */}
                 <div className="relative aspect-[3/4] w-full bg-[#070B16] overflow-hidden">
@@ -132,13 +132,13 @@ export const YoursModal: React.FC<YoursModalProps> = ({
                       src={girl.coverImage}
                       alt={girl.title}
                       fallbackTitle={girl.title}
-                      loading="lazy"
-                      className="w-full h-full object-cover object-top contrast-[1.04] saturate-[1.06] transition-transform duration-500 group-hover:scale-[1.04]"
+                      loading={idx < 4 ? 'eager' : 'lazy'}
+                      className="w-full h-full object-cover object-top contrast-[1.04] saturate-[1.06] transition-transform duration-200 ease-out group-hover:scale-[1.03]"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#0A1020] via-[#0A1020]/30 to-black/25 pointer-events-none" />
                   </button>
 
-                  <div className="absolute top-3 left-3 pointer-events-none px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[10px] font-medium text-white/90 inline-flex items-center gap-1">
+                  <div className="absolute top-3 left-3 pointer-events-none px-2.5 py-1 rounded-full bg-black/70 border border-white/15 text-[10px] font-medium text-white/90 inline-flex items-center gap-1">
                     <Expand className="w-3 h-3 text-sky-300" />
                     Tap Photo{girl.mediaGallery.length > 1 ? ` · ${girl.mediaGallery.length} Photos` : ''}
                   </div>
@@ -150,7 +150,7 @@ export const YoursModal: React.FC<YoursModalProps> = ({
                       onToggleFavorite(girl);
                     }}
                     aria-label={isFav ? `Remove ${girl.title} from favorites` : `Save ${girl.title} to favorites`}
-                    className="absolute top-3 right-3 min-w-[42px] min-h-[42px] rounded-full bg-black/55 backdrop-blur-md border border-sky-300/25 flex items-center justify-center text-white hover:bg-black/80 transition"
+                    className="absolute top-3 right-3 min-w-[42px] min-h-[42px] rounded-full bg-black/70 border border-sky-300/25 flex items-center justify-center text-white hover:bg-black/85 transition-transform duration-150 active:scale-95"
                   >
                     <Heart className={`w-5 h-5 ${isFav ? 'fill-[#38BDF8] text-[#38BDF8]' : 'text-white'}`} />
                   </button>

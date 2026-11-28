@@ -42,7 +42,7 @@ export const FullscreenGalleryModal: React.FC<FullscreenGalleryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col justify-between select-none"
+      className="fixed inset-0 z-50 bg-black/95 flex flex-col justify-between select-none animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label="Story Media Viewer"

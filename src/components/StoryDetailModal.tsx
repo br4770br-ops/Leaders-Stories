@@ -61,7 +61,7 @@ export const StoryDetailModal: React.FC<StoryDetailModalProps> = ({
   };
 
   return (
-    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-28">
+    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-28 animate-view-enter">
       {/* Hero Cover */}
       <div
         className={`relative w-full h-[50dvh] sm:h-[58dvh] max-h-[540px] bg-[#101016] border-b ${
@@ -100,7 +100,7 @@ export const StoryDetailModal: React.FC<StoryDetailModalProps> = ({
             type="button"
             onClick={onBack}
             aria-label="Go back"
-            className="pointer-events-auto min-w-[44px] min-h-[44px] rounded-full bg-black/60 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-black/80 transition"
+            className="pointer-events-auto min-w-[44px] min-h-[44px] rounded-full bg-black/75 border border-white/20 flex items-center justify-center text-white hover:bg-black/90 transition-transform duration-150 active:scale-95"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
@@ -115,7 +115,7 @@ export const StoryDetailModal: React.FC<StoryDetailModalProps> = ({
               type="button"
               onClick={() => onToggleFavorite(story)}
               aria-label={isFavorite ? 'Remove from favourites' : 'Add to favourites'}
-              className="min-w-[44px] min-h-[44px] rounded-full bg-black/60 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-black/80 transition"
+              className="min-w-[44px] min-h-[44px] rounded-full bg-black/75 border border-white/20 flex items-center justify-center text-white hover:bg-black/90 transition-transform duration-150 active:scale-95"
             >
               <Heart className={`w-5 h-5 ${isFavorite ? 'fill-[#E5233D] text-[#E5233D]' : ''}`} />
             </button>
@@ -123,7 +123,7 @@ export const StoryDetailModal: React.FC<StoryDetailModalProps> = ({
               type="button"
               onClick={handleShare}
               aria-label="Share story"
-              className="min-w-[44px] min-h-[44px] rounded-full bg-black/60 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-black/80 transition"
+              className="min-w-[44px] min-h-[44px] rounded-full bg-black/75 border border-white/20 flex items-center justify-center text-white hover:bg-black/90 transition-transform duration-150 active:scale-95"
             >
               <Share2 className="w-5 h-5" />
             </button>

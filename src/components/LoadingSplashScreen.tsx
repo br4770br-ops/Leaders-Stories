@@ -47,8 +47,12 @@ const SPLASH_BACKDROPS: SplashBackdropItem[] = [
 ];
 
 const LAST_SPLASH_KEY = 'leaders_last_splash_idx';
+let sessionBackdropCache: SplashBackdropItem | null = null;
 
 function pickDifferentBackdrop(): SplashBackdropItem {
+  if (sessionBackdropCache) {
+    return sessionBackdropCache;
+  }
   try {
     const prevRaw = sessionStorage.getItem(LAST_SPLASH_KEY) || localStorage.getItem(LAST_SPLASH_KEY);
     const prevIdx = prevRaw !== null ? Number(prevRaw) : -1;
@@ -58,9 +62,11 @@ function pickDifferentBackdrop(): SplashBackdropItem {
     }
     sessionStorage.setItem(LAST_SPLASH_KEY, String(nextIdx));
     localStorage.setItem(LAST_SPLASH_KEY, String(nextIdx));
-    return SPLASH_BACKDROPS[nextIdx];
+    sessionBackdropCache = SPLASH_BACKDROPS[nextIdx];
+    return sessionBackdropCache;
   } catch {
-    return SPLASH_BACKDROPS[Math.floor(Math.random() * SPLASH_BACKDROPS.length)];
+    sessionBackdropCache = SPLASH_BACKDROPS[Math.floor(Math.random() * SPLASH_BACKDROPS.length)];
+    return sessionBackdropCache;
   }
 }
 
@@ -78,7 +84,7 @@ export const LoadingSplashScreen: React.FC<LoadingSplashScreenProps> = ({
   const [backdrop] = useState<SplashBackdropItem>(() => pickDifferentBackdrop());
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#07070A] text-white overflow-hidden select-none flex flex-col justify-between">
+    <div className="fixed inset-0 z-50 bg-[#07070A] text-white overflow-hidden select-none flex flex-col justify-between animate-fade-in">
       {/* Full-bleed randomized artwork backdrop */}
       <div className="absolute inset-0 overflow-hidden">
         <StoryImage

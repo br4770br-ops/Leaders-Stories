@@ -56,7 +56,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   }, [stories, queryText, selectedCategory, sortBy]);
 
   return (
-    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-24">
+    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-24 animate-view-enter">
       <header className="sticky top-0 z-30 bg-[var(--bg-canvas)]/95 backdrop-blur-xl border-b border-zinc-200 dark:border-white/[0.06] pt-safe px-4 py-3 space-y-3">
         <div className="max-w-7xl mx-auto space-y-3">
           <div className="flex items-center gap-2">
@@ -96,7 +96,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-x-smooth pb-0.5">
             {(['All', ...STORY_CATEGORIES.filter((c) => c !== 'For You')] as (StoryCategory | 'All')[]).map(
               (cat) => {
                 const active = selectedCategory === cat;

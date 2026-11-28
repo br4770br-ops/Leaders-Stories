@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -6,8 +6,9 @@ import {
   ChevronRight,
   Download,
   Flame,
+  Heart,
   Megaphone,
-  Play,
+  MessageCircle,
   Search,
   Shield,
   Star,
@@ -81,17 +82,56 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onToggleFavorite,
 }) => {
   const [activeCategory, setActiveCategory] = useState<StoryCategory>('For You');
-  const [heroIndex, setHeroIndex] = useState(0);
   const [showAllRecommended, setShowAllRecommended] = useState(false);
   const [spotlightIndex, setSpotlightIndex] = useState<number | null>(null);
+  const posterDeckRef = useRef<HTMLDivElement | null>(null);
 
-  const heroPool = useMemo(() => {
-    const picked = stories.filter((s) => s.isFeatured || s.isTrending).slice(0, 5);
-    return picked.length > 0 ? picked : stories.slice(0, 4);
+  const handleCategoryChange = (cat: StoryCategory) => {
+    setActiveCategory(cat);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const posterDeckStories = useMemo(() => {
+    const priorityIds = [
+      'ajnabi_raste_alag_soch',
+      'professor_secret_wife',
+      'she_hates_me',
+      'time_traveller_mahabharat',
+      'mafia_queen',
+    ];
+    const seen = new Set<string>();
+    const list: StoryDefinition[] = [];
+
+    for (const pid of priorityIds) {
+      const found = stories.find((s) => s.id === pid);
+      if (found && !seen.has(found.id)) {
+        seen.add(found.id);
+        list.push(found);
+      }
+    }
+    for (const s of stories) {
+      if (list.length >= 10) break;
+      if ((s.isFeatured || s.isNew || s.isTrending) && !seen.has(s.id)) {
+        seen.add(s.id);
+        list.push(s);
+      }
+    }
+    for (const s of stories) {
+      if (list.length >= 10) break;
+      if (!seen.has(s.id)) {
+        seen.add(s.id);
+        list.push(s);
+      }
+    }
+    return list;
   }, [stories]);
 
-  const activeHero = heroPool[heroIndex % Math.max(1, heroPool.length)] || stories[0];
-  const heroTitleParts = activeHero ? splitTitleWords(activeHero.title) : { lead: '', accent: '' };
+  const scrollPosterDeck = (direction: -1 | 1) => {
+    const el = posterDeckRef.current;
+    if (!el) return;
+    const step = Math.max(260, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({ left: direction * step, behavior: 'smooth' });
+  };
 
   const continueReadingItems = useMemo(() => {
     const storyMap = new Map([...stories, ...yoursCompanions].map((s) => [s.id, s]));
@@ -187,7 +227,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="max-w-7xl mx-auto px-4 h-15 flex items-center justify-between gap-4">
           <button
             type="button"
-            onClick={() => setActiveCategory('For You')}
+            onClick={() => handleCategoryChange('For You')}
             className="flex items-center whitespace-nowrap shrink-0 focus:outline-none"
           >
             <BrandWordmark
@@ -203,7 +243,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenAdminDashboard}
-                className="min-h-[40px] px-3.5 rounded-full bg-zinc-900 dark:bg-white/[0.08] hover:opacity-90 border border-zinc-700 dark:border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                className="min-h-[40px] px-3.5 rounded-full bg-zinc-900 dark:bg-white/[0.08] hover:opacity-90 border border-zinc-700 dark:border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-opacity whitespace-nowrap"
               >
                 <Shield className="w-3.5 h-3.5 text-[#F43F5E]" />
                 <span className="hidden sm:inline">Admin</span>
@@ -213,7 +253,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={onInstallApp}
-                className="min-h-[40px] px-3.5 rounded-full bg-[var(--app-accent)] hover:opacity-90 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                className="min-h-[40px] px-3.5 rounded-full bg-[var(--app-accent)] hover:opacity-90 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-opacity whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Install</span>
@@ -223,7 +263,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               type="button"
               onClick={onOpenSearch}
               aria-label="Search stories and characters"
-              className="min-w-[44px] min-h-[44px] rounded-full bg-zinc-200/80 dark:bg-white/[0.07] hover:bg-zinc-300 dark:hover:bg-white/[0.14] border border-zinc-300/70 dark:border-white/[0.10] flex items-center justify-center text-zinc-700 dark:text-zinc-200 transition"
+              className="min-w-[44px] min-h-[44px] rounded-full bg-zinc-200/80 dark:bg-white/[0.07] hover:bg-zinc-300 dark:hover:bg-white/[0.14] border border-zinc-300/70 dark:border-white/[0.10] flex items-center justify-center text-zinc-700 dark:text-zinc-200 transition-colors"
             >
               <Search className="w-5 h-5" />
             </button>
@@ -231,7 +271,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               type="button"
               onClick={onOpenProfile}
               aria-label="Open profile and settings"
-              className="min-w-[44px] min-h-[44px] rounded-full bg-zinc-900 dark:bg-[#191A22] border border-zinc-700/80 dark:border-white/[0.14] flex items-center justify-center text-sm font-bold text-white hover:border-rose-400/50 transition"
+              className="min-w-[44px] min-h-[44px] rounded-full bg-zinc-900 dark:bg-[#191A22] border border-zinc-700/80 dark:border-white/[0.14] flex items-center justify-center text-sm font-bold text-white hover:border-rose-400/50 transition-colors"
             >
               {isSignedIn && userDisplayName ? (
                 <span>{userDisplayName.charAt(0).toUpperCase()}</span>
@@ -245,7 +285,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {/* Horizontal Category Tabs */}
         <nav
           aria-label="Story categories"
-          className="max-w-7xl mx-auto px-4 flex items-center gap-6 overflow-x-auto no-scrollbar"
+          className="max-w-7xl mx-auto px-4 flex items-center gap-6 overflow-x-auto no-scrollbar scroll-x-smooth"
         >
           {STORY_CATEGORIES.map((category) => {
             const isActive = category === activeCategory;
@@ -253,7 +293,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 key={category}
                 type="button"
-                onClick={() => setActiveCategory(category)}
+                onClick={() => handleCategoryChange(category)}
                 className={`relative py-2.5 text-[13.5px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   isActive
                     ? 'text-zinc-950 dark:text-white'
@@ -301,7 +341,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {activeCategory === 'For You' ? (
           <>
             {/* Editorial Welcome Strip */}
-            <section className="flex items-end justify-between gap-3">
+            <section className="flex items-end justify-between gap-3 animate-view-enter">
               <div>
                 <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-zinc-950 dark:text-white">
                   {isSignedIn && userDisplayName
@@ -309,109 +349,140 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     : appContent.welcomeHeading || 'Choose Your Story World'}
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-0.5">
-                  {stories.length} Interactive Worlds · Unlimited Choices & Living Memory
+                  {stories.length} Interactive Worlds · Swipe posters left & right
                 </p>
               </div>
+              {posterDeckStories.length > 2 && (
+                <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => scrollPosterDeck(-1)}
+                    aria-label="Scroll featured posters left"
+                    className="min-w-[38px] min-h-[38px] rounded-full bg-white dark:bg-[#171720] border border-zinc-200 dark:border-white/15 flex items-center justify-center text-zinc-800 dark:text-white hover:border-rose-400/50 transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollPosterDeck(1)}
+                    aria-label="Scroll featured posters right"
+                    className="min-w-[38px] min-h-[38px] rounded-full bg-white dark:bg-[#171720] border border-zinc-200 dark:border-white/15 flex items-center justify-center text-zinc-800 dark:text-white hover:border-rose-400/50 transition-colors"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </section>
 
-            {/* Interactive Spotlight Hero Carousel */}
-            {activeHero && (
-              <section aria-label="Featured Spotlight" className="space-y-3">
-                <div className="relative rounded-3xl overflow-hidden bg-[#121218] border border-zinc-200/60 dark:border-white/[0.10] aspect-[16/11] sm:aspect-[21/9] max-h-[410px] w-full shadow-[0_18px_42px_rgba(0,0,0,0.42)]">
-                  <StoryImage
-                    src={activeHero.bannerImage || activeHero.coverImage}
-                    alt={activeHero.title}
-                    fallbackTitle={activeHero.title}
-                    loading="eager"
-                    className="w-full h-full object-cover object-top contrast-[1.06] saturate-[1.08] transition-all duration-500"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#07070B] via-[#07070B]/45 to-black/25" />
+            {/* Kavana-Style Left/Right Swipeable Poster Carousel with Direct Chat Now */}
+            {posterDeckStories.length > 0 && (
+              <section aria-label="Featured Story Posters" className="-mx-4 px-4">
+                <div
+                  ref={posterDeckRef}
+                  className="flex gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar scroll-x-smooth pb-2"
+                >
+                  {posterDeckStories.map((story, idx) => {
+                    const { lead, accent } = splitTitleWords(story.title);
+                    const isFav = favoriteIds.has(story.id);
+                    const hasActiveChat = conversations.some((c) => c.storyId === story.id);
 
-                  {/* Prev / Next Spotlight Controls */}
-                  {heroPool.length > 1 && (
-                    <div className="absolute top-3.5 right-3.5 flex items-center gap-1.5 z-10">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setHeroIndex((i) => (i - 1 + heroPool.length) % heroPool.length)
-                        }
-                        aria-label="Previous featured story"
-                        className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 flex items-center justify-center text-white hover:bg-black/80 transition"
+                    return (
+                      <article
+                        key={`poster-${story.id}`}
+                        className="group relative w-[74vw] max-w-[292px] sm:w-[236px] md:w-[252px] aspect-[3/4] shrink-0 snap-start rounded-3xl overflow-hidden bg-[#101118] border border-zinc-200/80 dark:border-white/[0.12] shadow-[0_14px_32px_rgba(0,0,0,0.42)]"
                       >
-                        <ChevronLeft className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setHeroIndex((i) => (i + 1) % heroPool.length)}
-                        aria-label="Next featured story"
-                        className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 flex items-center justify-center text-white hover:bg-black/80 transition"
-                      >
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
+                        <button
+                          type="button"
+                          onClick={() => onSelectStory(story)}
+                          aria-label={`Open ${story.title} details`}
+                          className="w-full h-full block text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E5233D]"
+                        >
+                          <StoryImage
+                            src={story.coverImage}
+                            alt={story.title}
+                            fallbackTitle={story.title}
+                            loading={idx < 3 ? 'eager' : 'lazy'}
+                            className="w-full h-full object-cover object-top contrast-[1.05] saturate-[1.07] transition-transform duration-200 ease-out group-hover:scale-[1.03]"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#05060A] via-[#05060A]/45 to-black/20 pointer-events-none" />
+                          <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/50 to-transparent pointer-events-none" />
+                        </button>
 
-                  <div className="absolute inset-x-0 bottom-0 p-5 sm:p-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                    <div className="space-y-1.5 max-w-2xl">
-                      <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
-                        <span className="text-[#FB7185] font-bold">
-                          {appContent.heroBadgeText || 'Spotlight Pick'}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{activeHero.primaryCategory}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{activeHero.characters.length} Cast</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-1 tabular-nums">
-                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                          {activeHero.rating.toFixed(1)}
-                        </span>
-                      </div>
-                      <h1 className="text-3xl sm:text-5xl leading-[1.04] tracking-tight drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)] text-balance">
-                        <span className="font-editorial italic font-bold text-white">
-                          {heroTitleParts.lead}
-                        </span>
-                        {heroTitleParts.accent && (
-                          <>
-                            {' '}
-                            <span className="font-display font-extrabold text-[#FDA4AF]">
-                              {heroTitleParts.accent}
-                            </span>
-                          </>
+                        {story.isNew && (
+                          <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-[#E5233D]/95 border border-white/15 text-[10px] font-bold uppercase tracking-wider text-white shadow-sm pointer-events-none">
+                            New
+                          </span>
                         )}
-                      </h1>
-                      <p className="text-xs sm:text-sm text-zinc-200 line-clamp-2">
-                        {activeHero.tagline}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onSelectStory(activeHero)}
-                      className="min-h-[46px] px-7 rounded-full bg-white text-[#0A0A0D] hover:bg-zinc-200 font-display text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 shadow-xl transition active:scale-[0.98]"
-                    >
-                      <Play className="w-4 h-4 fill-current" />
-                      Play Story
-                    </button>
-                  </div>
-                </div>
 
-                {heroPool.length > 1 && (
-                  <div className="flex items-center justify-center gap-1.5">
-                    {heroPool.map((item, idx) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setHeroIndex(idx)}
-                        aria-label={`Spotlight ${item.title}`}
-                        className={`h-1.5 rounded-full transition-all ${
-                          idx === heroIndex % heroPool.length
-                            ? 'w-6 bg-[var(--app-accent)]'
-                            : 'w-1.5 bg-zinc-400/40 dark:bg-white/25'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavorite(story);
+                          }}
+                          aria-label={isFav ? `Remove ${story.title} from favourites` : `Save ${story.title} to favourites`}
+                          className="absolute top-2.5 right-2.5 min-w-[40px] min-h-[40px] rounded-full bg-black/65 border border-white/20 flex items-center justify-center text-white hover:bg-black/85 transition-transform duration-150 active:scale-95"
+                        >
+                          <Heart
+                            className={`w-4 h-4 transition-colors duration-150 ${
+                              isFav ? 'fill-[#E5233D] text-[#E5233D]' : 'text-white/95'
+                            }`}
+                          />
+                        </button>
+
+                        <div
+                          onClick={() => onSelectStory(story)}
+                          className="absolute inset-x-0 bottom-0 p-4 pt-12 space-y-2.5 cursor-pointer"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-200/95 tabular-nums truncate">
+                              <span className="text-[#FB7185] font-semibold truncate">
+                                {story.primaryCategory}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-0.5 text-amber-300 shrink-0">
+                                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                                {story.rating.toFixed(1)}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="shrink-0">{story.chatCountLabel}</span>
+                            </div>
+
+                            <h3 className="leading-[1.06] tracking-tight line-clamp-2 drop-shadow-[0_3px_12px_rgba(0,0,0,0.95)] text-balance">
+                              <span className="font-editorial italic font-bold text-xl sm:text-[22px] text-white">
+                                {lead}
+                              </span>
+                              {accent && (
+                                <>
+                                  {' '}
+                                  <span className="font-display font-extrabold text-[19px] sm:text-[21px] text-[#FDA4AF]">
+                                    {accent}
+                                  </span>
+                                </>
+                              )}
+                            </h3>
+
+                            <p className="text-xs text-zinc-200/90 line-clamp-1">
+                              {story.tagline}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onResumeConversation(story);
+                            }}
+                            className="w-full min-h-[44px] rounded-full bg-white text-[#0A0A0D] hover:bg-zinc-200 font-display text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xl transition-transform duration-150 active:scale-[0.98]"
+                          >
+                            <MessageCircle className="w-4 h-4 shrink-0" />
+                            {hasActiveChat ? 'Continue Chat' : 'Chat now'}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
               </section>
             )}
 
@@ -423,20 +494,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setActiveCategory('New')}
+                  onClick={() => handleCategoryChange('New')}
                   className="text-xs font-semibold hover:opacity-80 inline-flex items-center gap-0.5"
                   style={{ color: 'var(--app-accent)' }}
                 >
                   Fresh Releases <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
-              <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+              <div className="flex gap-3 overflow-x-auto no-scrollbar scroll-x-smooth pb-1">
                 {MOOD_SHORTCUTS.map((mood) => (
                   <button
                     key={mood.category}
                     type="button"
-                    onClick={() => setActiveCategory(mood.category)}
-                    className={`min-w-[148px] text-left rounded-2xl bg-gradient-to-br ${mood.accent} bg-white dark:bg-[#14141C] border border-zinc-200/80 dark:border-white/[0.09] hover:border-zinc-400/60 dark:hover:border-white/25 px-4 py-3.5 shrink-0 transition shadow-sm dark:shadow-none`}
+                    onClick={() => handleCategoryChange(mood.category)}
+                    className={`min-w-[148px] text-left rounded-2xl bg-gradient-to-br ${mood.accent} bg-white dark:bg-[#14141C] border border-zinc-200/80 dark:border-white/[0.09] hover:border-zinc-400/60 dark:hover:border-white/25 px-4 py-3.5 shrink-0 transition-transform duration-150 active:scale-[0.98] shadow-sm dark:shadow-none`}
                   >
                     <div className="font-display text-sm font-bold text-zinc-950 dark:text-white">
                       {mood.label}
@@ -460,13 +531,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     {continueReadingItems.length} active
                   </span>
                 </div>
-                <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                <div className="flex gap-3 overflow-x-auto no-scrollbar scroll-x-smooth pb-1">
                   {continueReadingItems.map(({ conv, story }) => (
                     <button
                       key={conv.conversationId}
                       type="button"
                       onClick={() => onResumeConversation(story)}
-                      className="flex items-center gap-3 p-2.5 pr-4 rounded-2xl bg-white dark:bg-[#14141C] hover:bg-zinc-50 dark:hover:bg-[#1B1B25] border border-zinc-200/85 dark:border-white/[0.09] hover:border-rose-400/40 shrink-0 w-[290px] sm:w-[320px] text-left transition shadow-sm dark:shadow-none"
+                      className="flex items-center gap-3 p-2.5 pr-4 rounded-2xl bg-white dark:bg-[#14141C] hover:bg-zinc-50 dark:hover:bg-[#1B1B25] border border-zinc-200/85 dark:border-white/[0.09] hover:border-rose-400/40 shrink-0 w-[290px] sm:w-[320px] text-left transition-transform duration-150 active:scale-[0.98] shadow-sm dark:shadow-none"
                     >
                       <StoryImage
                         src={story.coverImage}
@@ -501,28 +572,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       Fresh Releases
                     </h2>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveCategory('New')}
-                    className="text-xs font-semibold hover:opacity-80 inline-flex items-center gap-0.5 transition"
-                    style={{ color: 'var(--app-accent)' }}
-                  >
-                    See All <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
-                  {recentlyAdded.slice(0, 14).map((story) => (
-                    <div key={`fresh-${story.id}`} className="w-[156px] sm:w-[178px] shrink-0">
-                      <StoryCard
-                        story={story}
-                        isFavorite={favoriteIds.has(story.id)}
-                        onSelect={onSelectStory}
-                        onToggleFavorite={onToggleFavorite}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </section>
+                <button
+                  type="button"
+                  onClick={() => handleCategoryChange('New')}
+                  className="text-xs font-semibold hover:opacity-80 inline-flex items-center gap-0.5 transition-opacity"
+                  style={{ color: 'var(--app-accent)' }}
+                >
+                  See All <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex gap-3.5 overflow-x-auto no-scrollbar scroll-x-smooth pb-2">
+                {recentlyAdded.slice(0, 14).map((story) => (
+                  <div key={`fresh-${story.id}`} className="w-[156px] sm:w-[178px] shrink-0">
+                    <StoryCard
+                      story={story}
+                      isFavorite={favoriteIds.has(story.id)}
+                      onSelect={onSelectStory}
+                      onToggleFavorite={onToggleFavorite}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
             )}
 
             {/* Spotlight Characters Carousel */}
@@ -535,7 +606,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   Tap portrait to view
                 </span>
               </div>
-              <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2">
+              <div className="flex gap-4 overflow-x-auto no-scrollbar scroll-x-smooth pb-2">
                 {spotlightCharacters.map(({ character, story }, idx) => (
                   <button
                     key={`${story.id}-${character.id}`}
@@ -543,7 +614,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     onClick={() => setSpotlightIndex(idx)}
                     className="flex flex-col items-center w-24 shrink-0 text-center group space-y-2"
                   >
-                    <div className="w-20 h-20 rounded-full p-[1.5px] bg-gradient-to-br from-rose-400/50 via-white/25 to-white/10 group-hover:scale-105 transition-transform shadow-md">
+                    <div className="w-20 h-20 rounded-full p-[1.5px] bg-gradient-to-br from-rose-400/50 via-white/25 to-white/10 group-hover:scale-105 transition-transform duration-150 shadow-md">
                       <StoryImage
                         src={character.portrait}
                         alt={character.name}
@@ -569,14 +640,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setActiveCategory('Top 50')}
-                  className="text-xs font-semibold hover:opacity-80 inline-flex items-center gap-0.5 transition"
+                  onClick={() => handleCategoryChange('Top 50')}
+                  className="text-xs font-semibold hover:opacity-80 inline-flex items-center gap-0.5 transition-opacity"
                   style={{ color: 'var(--app-accent)' }}
                 >
                   Top 50 <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
-              <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
+              <div className="flex gap-3.5 overflow-x-auto no-scrollbar scroll-x-smooth pb-2">
                 {topTenTrending.map((story, idx) => (
                   <div key={`top10-${story.id}`} className="w-[156px] sm:w-[178px] shrink-0">
                     <StoryCard
@@ -600,7 +671,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAllRecommended((p) => !p)}
-                  className="text-xs font-semibold hover:opacity-80 inline-flex items-center gap-0.5 transition"
+                  className="text-xs font-semibold hover:opacity-80 inline-flex items-center gap-0.5 transition-opacity"
                   style={{ color: 'var(--app-accent)' }}
                 >
                   {showAllRecommended ? 'Show Less' : `View All (${stories.length})`}
@@ -622,7 +693,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowAllRecommended(true)}
-                    className="min-h-[44px] px-7 rounded-full bg-zinc-900 dark:bg-white/[0.08] hover:opacity-90 border border-zinc-700 dark:border-white/[0.14] text-xs font-bold text-white transition"
+                    className="min-h-[44px] px-7 rounded-full bg-zinc-900 dark:bg-white/[0.08] hover:opacity-90 border border-zinc-700 dark:border-white/[0.14] text-xs font-bold text-white transition-transform duration-150 active:scale-95"
                   >
                     Load All {stories.length} Stories
                   </button>
@@ -637,7 +708,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             )}
           </>
         ) : (
-          <section className="space-y-4">
+          <section className="space-y-4 animate-view-enter">
             <div className="flex items-center justify-between">
               <h1 className="font-display text-xl font-bold text-zinc-950 dark:text-white">
                 {activeCategory === 'Top 50' ? 'Top 50 Stories' : activeCategory}
@@ -654,7 +725,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </p>
                 <button
                   type="button"
-                  onClick={() => setActiveCategory('For You')}
+                  onClick={() => handleCategoryChange('For You')}
                   className="px-5 py-2.5 rounded-full bg-[var(--app-accent)] text-xs font-semibold text-white"
                 >
                   Back to For You

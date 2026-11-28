@@ -2694,7 +2694,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                       }
                     }}
                     aria-label={slide.caption}
-                    className={`w-[244px] sm:w-[272px] aspect-[3/4] shrink-0 snap-center rounded-[24px] overflow-hidden relative transition-all duration-300 ease-out focus:outline-none ${
+                    className={`w-[244px] sm:w-[272px] aspect-[3/4] shrink-0 snap-center rounded-[24px] overflow-hidden relative transition-[transform,opacity] duration-200 ease-out focus:outline-none ${
                       isYours ? 'bg-[#091124]' : 'bg-[#15151A]'
                     } ${
                       isActive
@@ -2737,7 +2737,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                       type="button"
                       onClick={() => scrollToSlide(idx, true)}
                       aria-label={`View slide ${idx + 1}`}
-                      className={`h-1.5 rounded-full transition-all duration-200 ${
+                      className={`h-1.5 rounded-full transition-[width,background-color] duration-200 ${
                         idx === activeSlide
                           ? isYours
                             ? 'w-5 bg-sky-400'
@@ -2784,7 +2784,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                   </div>
                   <div className="h-1.5 rounded-full bg-sky-950/80 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#1D4ED8] via-[#2563EB] to-[#38BDF8] transition-all duration-300"
+                      className="h-full rounded-full bg-gradient-to-r from-[#1D4ED8] via-[#2563EB] to-[#38BDF8] transition-[width] duration-200"
                       style={{
                         width: `${Math.min(100, Math.max(0, (meters[0].value / meters[0].max) * 100))}%`,
                       }}

@@ -32,7 +32,7 @@ export const StoryCard: React.FC<StoryCardProps> = React.memo(({
 
   return (
     <article className="group flex flex-col">
-      <div className="relative aspect-[3/4] w-full rounded-2xl overflow-hidden bg-[#101118] border border-zinc-200/80 dark:border-white/[0.10] group-hover:border-rose-400/45 shadow-md dark:shadow-[0_12px_28px_rgba(0,0,0,0.42)] transition-all duration-300">
+      <div className="relative aspect-[3/4] w-full rounded-2xl overflow-hidden bg-[#101118] border border-zinc-200/80 dark:border-white/[0.10] group-hover:border-rose-400/45 shadow-md dark:shadow-[0_12px_28px_rgba(0,0,0,0.42)] transition-colors duration-200">
         <button
           type="button"
           onClick={() => onSelect(story)}
@@ -44,7 +44,7 @@ export const StoryCard: React.FC<StoryCardProps> = React.memo(({
             src={story.coverImage}
             alt={story.title}
             fallbackTitle={story.title}
-            className="w-full h-full object-cover object-top contrast-[1.04] saturate-[1.06] brightness-[0.96] transition-transform duration-500 ease-out group-hover:scale-[1.05]"
+            className="w-full h-full object-cover object-top contrast-[1.04] saturate-[1.06] brightness-[0.96] transition-transform duration-200 ease-out group-hover:scale-[1.03]"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#05060A] via-[#05060A]/35 to-black/25 pointer-events-none" />
           <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/50 to-transparent pointer-events-none" />
@@ -52,7 +52,7 @@ export const StoryCard: React.FC<StoryCardProps> = React.memo(({
 
         {/* Top-left Optional Rank or Subtle New Marker */}
         {typeof rankNumber === 'number' ? (
-          <div className="absolute top-2.5 left-2.5 w-8 h-8 rounded-full bg-black/75 backdrop-blur-md border border-white/20 flex items-center justify-center font-display text-sm font-bold text-white shadow-md pointer-events-none tabular-nums">
+          <div className="absolute top-2.5 left-2.5 w-8 h-8 rounded-full bg-black/75 border border-white/20 flex items-center justify-center font-display text-sm font-bold text-white shadow-md pointer-events-none tabular-nums">
             {rankNumber}
           </div>
         ) : story.isNew ? (
@@ -69,10 +69,10 @@ export const StoryCard: React.FC<StoryCardProps> = React.memo(({
             onToggleFavorite(story);
           }}
           aria-label={isFavorite ? `Remove ${story.title} from favourites` : `Save ${story.title} to favourites`}
-          className="absolute top-2 right-2 min-w-[38px] min-h-[38px] rounded-full bg-black/55 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-black/80 transition active:scale-95"
+          className="absolute top-2 right-2 min-w-[40px] min-h-[40px] rounded-full bg-black/65 border border-white/20 flex items-center justify-center text-white hover:bg-black/85 transition-transform duration-150 active:scale-95"
         >
           <Heart
-            className={`w-4 h-4 transition ${
+            className={`w-4 h-4 transition-colors duration-150 ${
               isFavorite ? 'fill-[#E5233D] text-[#E5233D]' : 'text-white/90'
             }`}
           />

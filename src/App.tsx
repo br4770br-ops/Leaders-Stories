@@ -169,16 +169,17 @@ function LeadersStoriesShell() {
   const loadCloudCatalogAndUserData = useCallback(
     async (currentUser: User | null, options?: { silent?: boolean }) => {
       const silent = Boolean(options?.silent);
-      if (!silent) {
-        try {
-          const published = await fetchPublishedAdminStories();
-          setCustomStories(published);
-        } catch {
-          // ignore optional custom story fetch issues
-        }
-      }
+      const isVerified = Boolean(currentUser && currentUser.emailVerified);
 
-      if (!currentUser || !currentUser.emailVerified) {
+      if (!isVerified) {
+        if (!silent) {
+          try {
+            const published = await fetchPublishedAdminStories();
+            setCustomStories(published);
+          } catch {
+            // ignore optional custom story fetch issues
+          }
+        }
         setProfile(null);
         setFavorites([]);
         setConversations([]);
@@ -189,6 +190,7 @@ function LeadersStoriesShell() {
         setIsBlockedUser(false);
         setBlockReason('');
         setAdminDashboardOpen(false);
+        setRestoringCloud(false);
         return;
       }
 
@@ -197,10 +199,14 @@ function LeadersStoriesShell() {
       }
       setRestoreError(null);
       try {
-        const [restored, adminFlag] = await Promise.all([
-          restoreAllUserCloudData(currentUser),
-          isUserAdmin(currentUser),
+        const [published, restored, adminFlag] = await Promise.all([
+          !silent ? fetchPublishedAdminStories().catch(() => null) : Promise.resolve(null),
+          restoreAllUserCloudData(currentUser!),
+          isUserAdmin(currentUser!),
         ]);
+        if (published) {
+          setCustomStories(published);
+        }
         setProfile(restored.profile);
         setPreferredLanguage(restored.language);
         setFavorites(restored.favorites);
@@ -246,25 +252,56 @@ function LeadersStoriesShell() {
   );
 
   const lastRestoredUidRef = useRef<string | null>(null);
+  const initialBootDoneRef = useRef(false);
 
   useEffect(() => {
+    const safetyTimer = window.setTimeout(() => {
+      initialBootDoneRef.current = true;
+      setAuthReady(true);
+      setRestoringCloud(false);
+    }, 7500);
+
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       setUser(fbUser);
       setCustomCharactersMap(loadCustomCharactersMap(fbUser?.uid));
       const isVerified = Boolean(fbUser && fbUser.emailVerified);
-      const needsInitialRestore = isVerified && lastRestoredUidRef.current !== fbUser!.uid;
+      const needsInitialRestore =
+        !initialBootDoneRef.current &&
+        isVerified &&
+        lastRestoredUidRef.current !== fbUser!.uid;
+
       if (!isVerified) {
         lastRestoredUidRef.current = null;
+        setRestoringCloud(false);
       } else if (needsInitialRestore) {
         lastRestoredUidRef.current = fbUser!.uid;
         setRestoringCloud(true);
+      } else if (isVerified) {
+        lastRestoredUidRef.current = fbUser!.uid;
       }
+
       setAuthReady(true);
-      void loadCloudCatalogAndUserData(fbUser, { silent: !needsInitialRestore && isVerified });
+      void loadCloudCatalogAndUserData(fbUser, {
+        silent: initialBootDoneRef.current || (!needsInitialRestore && isVerified),
+      });
       void refreshAppConfig();
     });
-    return () => unsub();
+
+    return () => {
+      window.clearTimeout(safetyTimer);
+      unsub();
+    };
   }, [loadCloudCatalogAndUserData, refreshAppConfig]);
+
+  useEffect(() => {
+    if (authReady && !restoringCloud) {
+      initialBootDoneRef.current = true;
+    }
+  }, [authReady, restoringCloud]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [activeTab]);
 
   const skipPopCountRef = useRef(0);
 
@@ -509,8 +546,8 @@ function LeadersStoriesShell() {
     [user?.uid]
   );
 
-  // Single unified Kavana-style loading screen only while restoring session/chats
-  if (!authReady || restoringCloud) {
+  // Single unified Kavana-style loading screen strictly once during initial app boot
+  if (!initialBootDoneRef.current && (!authReady || restoringCloud)) {
     return (
       <LoadingSplashScreen
         appName={appSettings.appName}
@@ -538,7 +575,7 @@ function LeadersStoriesShell() {
         currentUser={user}
         appSettings={appSettings}
         onVerifiedSuccess={() => {
-          void loadCloudCatalogAndUserData(auth.currentUser);
+          void loadCloudCatalogAndUserData(auth.currentUser, { silent: true });
         }}
       />
     );

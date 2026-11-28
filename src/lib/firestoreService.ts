@@ -362,99 +362,82 @@ export async function restoreAllUserCloudData(user: User): Promise<RestoredCloud
   }
 
   let language: LanguageCode = profile.preferredLanguage || 'hinglish';
-  try {
-    const { snap: prefSnap, offline } = await getDocResilient(
-      doc(db, 'users', uid, 'preferences', 'settings')
-    );
-    anyOffline = anyOffline || offline;
-    if (prefSnap && prefSnap.exists()) {
-      const prefData = prefSnap.data() as { language?: LanguageCode };
-      if (prefData.language) {
-        language = prefData.language;
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users/${uid}/preferences/settings`);
-  }
-
   let favorites: FavoriteRecord[] = [];
-  try {
-    const { snap: favSnap, offline } = await getDocsResilient(
-      query(collection(db, 'users', uid, 'favorites'), where('uid', '==', uid))
-    );
-    anyOffline = anyOffline || offline;
-    if (favSnap) {
-      favorites = favSnap.docs.map((d) => d.data() as FavoriteRecord);
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, `users/${uid}/favorites`);
-  }
-
   const progressMap: Record<string, StoryProgressRecord> = {};
-  try {
-    const { snap: progSnap, offline } = await getDocsResilient(
-      query(collection(db, 'users', uid, 'storyProgress'), where('uid', '==', uid))
-    );
-    anyOffline = anyOffline || offline;
-    if (progSnap) {
-      progSnap.docs.forEach((d) => {
-        const data = d.data() as StoryProgressRecord;
-        progressMap[data.storyId] = data;
-      });
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, `users/${uid}/storyProgress`);
-  }
-
   let conversations: ConversationSummary[] = [];
-  try {
-    const { snap: convSnap, offline } = await getDocsResilient(
-      query(collection(db, 'users', uid, 'conversations'), where('uid', '==', uid))
-    );
-    anyOffline = anyOffline || offline;
-    if (convSnap) {
-      conversations = convSnap.docs.map((d) => d.data() as ConversationSummary);
-      conversations.sort((a, b) => {
-        const ta = toMillis(a.updatedAt);
-        const tb = toMillis(b.updatedAt);
-        return tb - ta;
-      });
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, `users/${uid}/conversations`);
-  }
-
   const relationshipsMap: Record<string, RelationshipMeterValue[]> = {};
-  try {
-    const { snap: relSnap, offline } = await getDocsResilient(
-      query(collection(db, 'users', uid, 'relationships'), where('uid', '==', uid))
-    );
-    anyOffline = anyOffline || offline;
-    if (relSnap) {
-      relSnap.docs.forEach((d) => {
-        const data = d.data() as { storyId: string; meters: RelationshipMeterValue[] };
-        relationshipsMap[data.storyId] = data.meters || [];
-      });
+  const memoriesMap: Record<string, StoryMemoryRecord[]> = {};
+
+  const [prefRes, favRes, progRes, convRes, relRes, memRes] = await Promise.all([
+    getDocResilient(doc(db, 'users', uid, 'preferences', 'settings')).catch((err) =>
+      handleFirestoreError(err, OperationType.GET, `users/${uid}/preferences/settings`)
+    ),
+    getDocsResilient(query(collection(db, 'users', uid, 'favorites'), where('uid', '==', uid))).catch((err) =>
+      handleFirestoreError(err, OperationType.LIST, `users/${uid}/favorites`)
+    ),
+    getDocsResilient(query(collection(db, 'users', uid, 'storyProgress'), where('uid', '==', uid))).catch((err) =>
+      handleFirestoreError(err, OperationType.LIST, `users/${uid}/storyProgress`)
+    ),
+    getDocsResilient(query(collection(db, 'users', uid, 'conversations'), where('uid', '==', uid))).catch((err) =>
+      handleFirestoreError(err, OperationType.LIST, `users/${uid}/conversations`)
+    ),
+    getDocsResilient(query(collection(db, 'users', uid, 'relationships'), where('uid', '==', uid))).catch((err) =>
+      handleFirestoreError(err, OperationType.LIST, `users/${uid}/relationships`)
+    ),
+    getDocsResilient(query(collection(db, 'users', uid, 'memories'), where('uid', '==', uid))).catch((err) =>
+      handleFirestoreError(err, OperationType.LIST, `users/${uid}/memories`)
+    ),
+  ]);
+
+  anyOffline =
+    anyOffline ||
+    prefRes.offline ||
+    favRes.offline ||
+    progRes.offline ||
+    convRes.offline ||
+    relRes.offline ||
+    memRes.offline;
+
+  if (prefRes.snap && prefRes.snap.exists()) {
+    const prefData = prefRes.snap.data() as { language?: LanguageCode };
+    if (prefData.language) {
+      language = prefData.language;
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, `users/${uid}/relationships`);
   }
 
-  const memoriesMap: Record<string, StoryMemoryRecord[]> = {};
-  try {
-    const { snap: memSnap, offline } = await getDocsResilient(
-      query(collection(db, 'users', uid, 'memories'), where('uid', '==', uid))
-    );
-    anyOffline = anyOffline || offline;
-    if (memSnap) {
-      memSnap.docs.forEach((d) => {
-        const data = { ...(d.data() as StoryMemoryRecord), id: d.id };
-        if (!memoriesMap[data.storyId]) memoriesMap[data.storyId] = [];
-        memoriesMap[data.storyId].push(data);
-      });
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, `users/${uid}/memories`);
+  if (favRes.snap) {
+    favorites = favRes.snap.docs.map((d) => d.data() as FavoriteRecord);
+  }
+
+  if (progRes.snap) {
+    progRes.snap.docs.forEach((d) => {
+      const data = d.data() as StoryProgressRecord;
+      progressMap[data.storyId] = data;
+    });
+  }
+
+  if (convRes.snap) {
+    conversations = convRes.snap.docs.map((d) => d.data() as ConversationSummary);
+    conversations.sort((a, b) => {
+      const ta = toMillis(a.updatedAt);
+      const tb = toMillis(b.updatedAt);
+      return tb - ta;
+    });
+  }
+
+  if (relRes.snap) {
+    relRes.snap.docs.forEach((d) => {
+      const data = d.data() as { storyId: string; meters: RelationshipMeterValue[] };
+      relationshipsMap[data.storyId] = data.meters || [];
+    });
+  }
+
+  if (memRes.snap) {
+    memRes.snap.docs.forEach((d) => {
+      const data = { ...(d.data() as StoryMemoryRecord), id: d.id };
+      if (!memoriesMap[data.storyId]) memoriesMap[data.storyId] = [];
+      memoriesMap[data.storyId].push(data);
+    });
   }
 
   return {

@@ -41,7 +41,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const storyMap = useMemo(() => new Map(stories.map((s) => [s.id, s])), [stories]);
 
   return (
-    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-24">
+    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-24 animate-view-enter">
       <header className="sticky top-0 z-30 bg-[var(--bg-canvas)]/95 backdrop-blur-xl border-b border-zinc-200 dark:border-white/[0.06] pt-safe px-4 h-14 flex items-center justify-between">
         <div className="max-w-4xl w-full mx-auto flex items-center justify-between">
           <h1 className="font-display text-xl font-bold">Your Story Chats</h1>
