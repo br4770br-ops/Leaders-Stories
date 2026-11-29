@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react';
 import type { StoryCharacter, StoryMediaItem } from '../types/story';
 import { StoryImage } from './StoryImage';
@@ -35,16 +36,22 @@ export const PortraitLightboxModal: React.FC<PortraitLightboxModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowRight' && safeIndex < items.length - 1) onChangeIndex(safeIndex + 1);
       if (e.key === 'ArrowLeft' && safeIndex > 0) onChangeIndex(safeIndex - 1);
     };
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKey);
+    };
   }, [isOpen, safeIndex, items.length, onClose, onChangeIndex]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const current = items[safeIndex];
   const char = current.character;
@@ -52,9 +59,9 @@ export const PortraitLightboxModal: React.FC<PortraitLightboxModalProps> = ({
   const gallery = current.gallery && current.gallery.length > 0 ? current.gallery : null;
   const activeLook = gallery ? gallery[Math.min(lookIndex, gallery.length - 1)] : null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[70] bg-black/95 flex flex-col justify-between select-none overflow-y-auto touch-scroll animate-fade-in"
+      className="fixed inset-0 z-[105] h-dvh w-screen bg-black/95 flex flex-col justify-between select-none overflow-y-auto touch-scroll animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label={`${char.name} Portrait Viewer`}
@@ -224,6 +231,7 @@ export const PortraitLightboxModal: React.FC<PortraitLightboxModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
