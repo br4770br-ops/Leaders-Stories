@@ -329,17 +329,44 @@ async function requireAdmin(req: AuthenticatedRequest, res: Response, next: Next
   }
 }
 
-let cachedGeminiClient: GoogleGenAI | null = null;
-let cachedGeminiApiKey = '';
+const geminiClientCache = new Map<string, GoogleGenAI>();
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+function getConfiguredGeminiApiKeys(): string[] {
+  const candidates: string[] = [];
+  const primary = process.env.GEMINI_API_KEY;
+  if (primary) candidates.push(primary);
+
+  const pooled = process.env.GEMINI_API_KEYS || '';
+  if (pooled) {
+    pooled
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((k) => candidates.push(k));
+  }
+
+  for (let i = 2; i <= 5; i++) {
+    const extra = process.env[`GEMINI_API_KEY_${i}`];
+    if (extra) candidates.push(extra);
+  }
+
+  const deduped = Array.from(
+    new Set(
+      candidates
+        .map((k) => k.trim())
+        .filter((k) => k.length > 0 && k !== 'MY_GEMINI_API_KEY')
+    )
+  );
+  if (deduped.length === 0) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
-  if (!cachedGeminiClient || cachedGeminiApiKey !== apiKey) {
-    cachedGeminiApiKey = apiKey;
-    cachedGeminiClient = new GoogleGenAI({
+  return deduped;
+}
+
+function getGeminiClientForKey(apiKey: string): GoogleGenAI {
+  let client = geminiClientCache.get(apiKey);
+  if (!client) {
+    client = new GoogleGenAI({
       apiKey,
       httpOptions: {
         headers: {
@@ -347,8 +374,9 @@ function getGeminiClient(): GoogleGenAI {
         },
       },
     });
+    geminiClientCache.set(apiKey, client);
   }
-  return cachedGeminiClient;
+  return client;
 }
 
 function sanitizeText(val: unknown, maxLen: number): string {
@@ -760,7 +788,9 @@ function extractJsonObject(rawText: string): Record<string, unknown> {
 
 function isDailyQuotaError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /GenerateRequestsPerDay|PerDay|daily limit|retry in \d+h/i.test(msg);
+  return /GenerateRequestsPerDay|PerDay|RequestsPerDay|daily limit|daily request quota|retry in \d+h/i.test(
+    msg
+  );
 }
 
 function parseRetryDelayMs(err: unknown): number {
@@ -845,124 +875,197 @@ function extractFriendlyGeminiError(err: unknown, fallbackMsg = 'Story generatio
 
 const STORY_MODEL_TRANSIENT_COOLDOWN_MS = 5_000;
 const STORY_MODEL_RATE_COOLDOWN_MS = 20_000;
+const DEFAULT_DAILY_QUOTA_COOLDOWN_MS = 15 * 60_000;
 const MAX_DAILY_QUOTA_COOLDOWN_MS = 2 * 3600_000;
-let hydrogenCooldownUntil = 0;
-let liteCooldownUntil = 0;
 
-function isModelHot(model: string): boolean {
+interface SlotHealth {
+  dailyUntil: number;
+  transientUntil: number;
+}
+
+const slotHealthMap = new Map<string, SlotHealth>();
+
+function getSlotKey(keyIndex: number, model: string): string {
+  return `${keyIndex}:${model}`;
+}
+
+function getSlotHealth(keyIndex: number, model: string): SlotHealth {
+  const k = getSlotKey(keyIndex, model);
+  let entry = slotHealthMap.get(k);
+  if (!entry) {
+    entry = { dailyUntil: 0, transientUntil: 0 };
+    slotHealthMap.set(k, entry);
+  }
+  return entry;
+}
+
+function isSlotDailyExhausted(keyIndex: number, model: string): boolean {
+  return Date.now() < getSlotHealth(keyIndex, model).dailyUntil;
+}
+
+function isSlotHot(keyIndex: number, model: string): boolean {
   const now = Date.now();
-  if (model === 'gemini-4-hydrogen') return now >= hydrogenCooldownUntil;
-  if (model === 'gemini-3.1-flash-lite') return now >= liteCooldownUntil;
-  return true;
+  const h = getSlotHealth(keyIndex, model);
+  return now >= h.dailyUntil && now >= h.transientUntil;
+}
+
+const FREE_STORY_MODELS: { model: string; thinkingLevel?: ThinkingLevel }[] = [
+  { model: 'gemini-3.1-flash-lite' },
+  { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+];
+
+function getOrderedKeyModelSlots(keys: string[]): {
+  keyIndex: number;
+  ai: GoogleGenAI;
+  model: string;
+  thinkingLevel?: ThinkingLevel;
+  hot: boolean;
+  dailyExhausted: boolean;
+}[] {
+  const allSlots: {
+    keyIndex: number;
+    ai: GoogleGenAI;
+    model: string;
+    thinkingLevel?: ThinkingLevel;
+    hot: boolean;
+    dailyExhausted: boolean;
+  }[] = [];
+
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+    const ai = getGeminiClientForKey(keys[keyIndex]);
+    for (const m of FREE_STORY_MODELS) {
+      allSlots.push({
+        keyIndex,
+        ai,
+        model: m.model,
+        thinkingLevel: m.thinkingLevel,
+        hot: isSlotHot(keyIndex, m.model),
+        dailyExhausted: isSlotDailyExhausted(keyIndex, m.model),
+      });
+    }
+  }
+
+  const hotSlots = allSlots.filter((s) => s.hot);
+  if (hotSlots.length > 0) {
+    const nonExhaustedWarm = allSlots.filter((s) => !s.hot && !s.dailyExhausted);
+    return [...hotSlots, ...nonExhaustedWarm];
+  }
+
+  const nonDailySlots = allSlots.filter((s) => !s.dailyExhausted);
+  if (nonDailySlots.length > 0) {
+    return nonDailySlots;
+  }
+
+  // Fallback probe: still allow testing the earliest-expiring slot once per request (1 attempt per model/key)
+  return [...allSlots].sort(
+    (a, b) =>
+      getSlotHealth(a.keyIndex, a.model).dailyUntil - getSlotHealth(b.keyIndex, b.model).dailyUntil
+  );
 }
 
 interface StoryModelAttempt {
+  keyIndex: number;
+  ai: GoogleGenAI;
   model: string;
   thinkingLevel?: ThinkingLevel;
   mode: 'stream' | 'unary';
   delayBeforeMs: number;
 }
 
-function getOrderedStoryStreamAttempts(): StoryModelAttempt[] {
-  const liteHot = isModelHot('gemini-3.1-flash-lite');
-  const hydrogenHot = isModelHot('gemini-4-hydrogen');
-  const list: StoryModelAttempt[] = [];
+function getOrderedStoryStreamAttempts(keys: string[]): StoryModelAttempt[] {
+  const slots = getOrderedKeyModelSlots(keys);
+  const attempts: StoryModelAttempt[] = [];
 
-  if (liteHot && hydrogenHot) {
-    return [
-      { model: 'gemini-3.1-flash-lite', mode: 'stream', delayBeforeMs: 0 },
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, mode: 'stream', delayBeforeMs: 0 },
-      { model: 'gemini-3.1-flash-lite', mode: 'unary', delayBeforeMs: 300 },
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, mode: 'unary', delayBeforeMs: 250 },
-    ];
+  for (const slot of slots) {
+    attempts.push({
+      keyIndex: slot.keyIndex,
+      ai: slot.ai,
+      model: slot.model,
+      thinkingLevel: slot.thinkingLevel,
+      mode: 'stream',
+      delayBeforeMs: 0,
+    });
   }
 
-  if (liteHot) {
-    return [
-      { model: 'gemini-3.1-flash-lite', mode: 'stream', delayBeforeMs: 0 },
-      { model: 'gemini-3.1-flash-lite', mode: 'unary', delayBeforeMs: 350 },
-      { model: 'gemini-3.1-flash-lite', mode: 'unary', delayBeforeMs: 900 },
-    ];
+  const primaryHot = slots.filter((s) => s.hot);
+  const unaryFallbackPool = primaryHot.length > 0 ? primaryHot.slice(0, 2) : slots.slice(0, 1);
+  for (const slot of unaryFallbackPool) {
+    if (!slot.dailyExhausted) {
+      attempts.push({
+        keyIndex: slot.keyIndex,
+        ai: slot.ai,
+        model: slot.model,
+        thinkingLevel: slot.thinkingLevel,
+        mode: 'unary',
+        delayBeforeMs: 250,
+      });
+    }
   }
 
-  if (hydrogenHot) {
-    return [
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, mode: 'stream', delayBeforeMs: 0 },
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, mode: 'unary', delayBeforeMs: 350 },
-    ];
-  }
-
-  return [
-    { model: 'gemini-3.1-flash-lite', mode: 'stream', delayBeforeMs: 0 },
-    { model: 'gemini-3.1-flash-lite', mode: 'unary', delayBeforeMs: 450 },
-  ];
+  return attempts;
 }
 
-function getOrderedStoryUnaryAttempts(): { model: string; thinkingLevel?: ThinkingLevel; delayBeforeMs: number }[] {
-  const liteHot = isModelHot('gemini-3.1-flash-lite');
-  const hydrogenHot = isModelHot('gemini-4-hydrogen');
-
-  if (liteHot && hydrogenHot) {
-    return [
-      { model: 'gemini-3.1-flash-lite', delayBeforeMs: 0 },
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayBeforeMs: 120 },
-      { model: 'gemini-3.1-flash-lite', delayBeforeMs: 450 },
-    ];
-  }
-  if (liteHot) {
-    return [
-      { model: 'gemini-3.1-flash-lite', delayBeforeMs: 0 },
-      { model: 'gemini-3.1-flash-lite', delayBeforeMs: 450 },
-      { model: 'gemini-3.1-flash-lite', delayBeforeMs: 950 },
-    ];
-  }
-  if (hydrogenHot) {
-    return [
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayBeforeMs: 0 },
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayBeforeMs: 450 },
-    ];
-  }
-  return [
-    { model: 'gemini-3.1-flash-lite', delayBeforeMs: 0 },
-    { model: 'gemini-3.1-flash-lite', delayBeforeMs: 450 },
-  ];
+function getOrderedStoryUnaryAttempts(keys: string[]): {
+  keyIndex: number;
+  ai: GoogleGenAI;
+  model: string;
+  thinkingLevel?: ThinkingLevel;
+  delayBeforeMs: number;
+}[] {
+  const slots = getOrderedKeyModelSlots(keys);
+  return slots.map((slot, idx) => ({
+    keyIndex: slot.keyIndex,
+    ai: slot.ai,
+    model: slot.model,
+    thinkingLevel: slot.thinkingLevel,
+    delayBeforeMs: idx === 0 ? 0 : 120,
+  }));
 }
 
-function getOrderedSuggestionAttempts(): { model: string; thinkingLevel?: ThinkingLevel; delayBeforeMs: number }[] {
-  const liteHot = isModelHot('gemini-3.1-flash-lite');
-  const hydrogenHot = isModelHot('gemini-4-hydrogen');
-  const list: { model: string; thinkingLevel?: ThinkingLevel; delayBeforeMs: number }[] = [];
-
-  if (liteHot) {
-    list.push({ model: 'gemini-3.1-flash-lite', delayBeforeMs: 0 });
-  }
-  if (hydrogenHot) {
-    list.push({ model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayBeforeMs: 120 });
-  }
-  if (liteHot) {
-    list.push({ model: 'gemini-3.1-flash-lite', delayBeforeMs: 450 });
-  }
-  if (list.length === 0) {
-    list.push({ model: 'gemini-3.1-flash-lite', delayBeforeMs: 0 });
-  }
-  return list;
+function getOrderedSuggestionAttempts(keys: string[]): {
+  keyIndex: number;
+  ai: GoogleGenAI;
+  model: string;
+  thinkingLevel?: ThinkingLevel;
+  delayBeforeMs: number;
+}[] {
+  const slots = getOrderedKeyModelSlots(keys);
+  return slots.map((slot, idx) => ({
+    keyIndex: slot.keyIndex,
+    ai: slot.ai,
+    model: slot.model,
+    thinkingLevel: slot.thinkingLevel,
+    delayBeforeMs: idx === 0 ? 0 : 100,
+  }));
 }
 
-function markModelCooldownIfTransient(model: string, err: unknown) {
-  if (!isTransientGeminiError(err)) return;
-  const msg = err instanceof Error ? err.message : String(err);
+function markSlotCooldown(keyIndex: number, model: string, err: unknown): {
+  isDaily: boolean;
+  isFatalKey: boolean;
+} {
+  const health = getSlotHealth(keyIndex, model);
+  const now = Date.now();
+  if (isAuthOrConfigFatalError(err)) {
+    health.dailyUntil = Math.max(health.dailyUntil, now + DEFAULT_DAILY_QUOTA_COOLDOWN_MS);
+    return { isDaily: false, isFatalKey: true };
+  }
   const retryMs = parseRetryDelayMs(err);
-  let cooldownMs = STORY_MODEL_TRANSIENT_COOLDOWN_MS;
   if (isDailyQuotaError(err) || retryMs >= 60_000) {
-    cooldownMs = Math.min(Math.max(retryMs || 300_000, 120_000), MAX_DAILY_QUOTA_COOLDOWN_MS);
-  } else if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
-    cooldownMs = Math.min(Math.max(retryMs || STORY_MODEL_RATE_COOLDOWN_MS, STORY_MODEL_RATE_COOLDOWN_MS), MAX_DAILY_QUOTA_COOLDOWN_MS);
+    const cooldownMs = Math.min(
+      Math.max(retryMs || DEFAULT_DAILY_QUOTA_COOLDOWN_MS, DEFAULT_DAILY_QUOTA_COOLDOWN_MS),
+      MAX_DAILY_QUOTA_COOLDOWN_MS
+    );
+    health.dailyUntil = Math.max(health.dailyUntil, now + cooldownMs);
+    return { isDaily: true, isFatalKey: false };
   }
-  if (model === 'gemini-4-hydrogen') {
-    hydrogenCooldownUntil = Math.max(hydrogenCooldownUntil, Date.now() + cooldownMs);
-  } else if (model === 'gemini-3.1-flash-lite') {
-    liteCooldownUntil = Math.max(liteCooldownUntil, Date.now() + cooldownMs);
+  if (isTransientGeminiError(err)) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const cooldownMs = /429|RESOURCE_EXHAUSTED|quota/i.test(msg)
+      ? Math.min(Math.max(retryMs || STORY_MODEL_RATE_COOLDOWN_MS, STORY_MODEL_RATE_COOLDOWN_MS), MAX_DAILY_QUOTA_COOLDOWN_MS)
+      : STORY_MODEL_TRANSIENT_COOLDOWN_MS;
+    health.transientUntil = Math.max(health.transientUntil, now + cooldownMs);
   }
+  return { isDaily: false, isFatalKey: false };
 }
 
 interface AutoGeneratedServerCharacter {
@@ -1475,14 +1578,20 @@ async function startServer() {
     };
 
     try {
-      const ai = getGeminiClient();
-      const candidates = getOrderedStoryStreamAttempts();
+      const apiKeys = getConfiguredGeminiApiKeys();
+      const candidates = getOrderedStoryStreamAttempts(apiKeys);
+      const exhaustedSlots = new Set<string>();
+      const deadKeyIndexes = new Set<number>();
       let lastError: unknown;
       let bestFallbackPayload: ReturnType<typeof normalizeStoryTurnPayload> | null = null;
 
       for (let idx = 0; idx < candidates.length; idx++) {
         if (clientClosed || res.writableEnded) return;
         const candidate = candidates[idx];
+        const slotKey = getSlotKey(candidate.keyIndex, candidate.model);
+        if (deadKeyIndexes.has(candidate.keyIndex) || exhaustedSlots.has(slotKey)) {
+          continue;
+        }
         if (candidate.delayBeforeMs > 0) {
           await new Promise((r) => setTimeout(r, candidate.delayBeforeMs));
           if (clientClosed || res.writableEnded) return;
@@ -1508,7 +1617,7 @@ async function startServer() {
             const connectTimer = setTimeout(() => attemptAbort.abort(), 8000);
             let stream: AsyncIterable<{ text?: string }>;
             try {
-              stream = await ai.models.generateContentStream({
+              stream = await candidate.ai.models.generateContentStream({
                 model: candidate.model,
                 contents: prompt,
                 config,
@@ -1568,7 +1677,7 @@ async function startServer() {
           const unaryTimer = setTimeout(() => attemptAbort.abort(), 14000);
           let response: { text?: string };
           try {
-            response = await ai.models.generateContent({
+            response = await candidate.ai.models.generateContent({
               model: candidate.model,
               contents: prompt,
               config,
@@ -1594,7 +1703,13 @@ async function startServer() {
         } catch (err) {
           lastError = err;
           if (clientClosed || res.writableEnded) return;
-          markModelCooldownIfTransient(candidate.model, err);
+          const { isDaily, isFatalKey } = markSlotCooldown(candidate.keyIndex, candidate.model, err);
+          if (isDaily) {
+            exhaustedSlots.add(slotKey);
+          }
+          if (isFatalKey) {
+            deadKeyIndexes.add(candidate.keyIndex);
+          }
 
           const salvaged = extractor.getExtractedBeats();
           const hasCompletedDialogue = salvaged.some((b) => b.type === 'dialogue');
@@ -1612,7 +1727,12 @@ async function startServer() {
             }
           }
 
-          if (idx < candidates.length - 1 && isRetryableStoryError(err)) {
+          const hasRemainingCandidate = candidates.slice(idx + 1).some(
+            (next) =>
+              !deadKeyIndexes.has(next.keyIndex) &&
+              !exhaustedSlots.has(getSlotKey(next.keyIndex, next.model))
+          );
+          if (hasRemainingCandidate && (isRetryableStoryError(err) || isFatalKey)) {
             if (attemptEmittedPreview) {
               writeEvent('reset', {});
             }
@@ -1677,13 +1797,19 @@ async function startServer() {
         return;
       }
 
-      const ai = getGeminiClient();
-      const candidates = getOrderedStoryUnaryAttempts();
+      const apiKeys = getConfiguredGeminiApiKeys();
+      const candidates = getOrderedStoryUnaryAttempts(apiKeys);
+      const exhaustedSlots = new Set<string>();
+      const deadKeyIndexes = new Set<number>();
       let lastError: unknown;
 
       for (let idx = 0; idx < candidates.length; idx++) {
         if (clientClosed) return;
         const candidate = candidates[idx];
+        const slotKey = getSlotKey(candidate.keyIndex, candidate.model);
+        if (deadKeyIndexes.has(candidate.keyIndex) || exhaustedSlots.has(slotKey)) {
+          continue;
+        }
         if (candidate.delayBeforeMs > 0) {
           await new Promise((r) => setTimeout(r, candidate.delayBeforeMs));
           if (clientClosed) return;
@@ -1701,7 +1827,7 @@ async function startServer() {
           if (candidate.thinkingLevel) {
             config.thinkingConfig = { thinkingLevel: candidate.thinkingLevel };
           }
-          const response = await ai.models.generateContent({
+          const response = await candidate.ai.models.generateContent({
             model: candidate.model,
             contents: prompt,
             config,
@@ -1719,8 +1845,16 @@ async function startServer() {
         } catch (err) {
           lastError = err;
           if (clientClosed) return;
-          markModelCooldownIfTransient(candidate.model, err);
-          if (idx < candidates.length - 1 && isRetryableStoryError(err)) {
+          const { isDaily, isFatalKey } = markSlotCooldown(candidate.keyIndex, candidate.model, err);
+          if (isDaily) exhaustedSlots.add(slotKey);
+          if (isFatalKey) deadKeyIndexes.add(candidate.keyIndex);
+
+          const hasRemaining = candidates.slice(idx + 1).some(
+            (next) =>
+              !deadKeyIndexes.has(next.keyIndex) &&
+              !exhaustedSlots.has(getSlotKey(next.keyIndex, next.model))
+          );
+          if (hasRemaining && (isRetryableStoryError(err) || isFatalKey)) {
             continue;
           }
           throw err;
@@ -1736,7 +1870,7 @@ async function startServer() {
     } catch (err) {
       if (clientClosed) return;
       console.error('Story turn error:', err);
-      const status = isTransientGeminiError(err) ? 503 : 500;
+      const status = isDailyQuotaError(err) ? 429 : isTransientGeminiError(err) ? 503 : 500;
       res.status(status).json({ error: extractFriendlyGeminiError(err, 'Story generation failed.') });
     }
   });
@@ -1774,13 +1908,19 @@ async function startServer() {
         })
         .join('\n');
 
-      const ai = getGeminiClient();
-      const suggestionModels = getOrderedSuggestionAttempts();
+      const apiKeys = getConfiguredGeminiApiKeys();
+      const suggestionModels = getOrderedSuggestionAttempts(apiKeys);
+      const exhaustedSlots = new Set<string>();
+      const deadKeyIndexes = new Set<number>();
       let lastError: unknown;
 
       for (let idx = 0; idx < suggestionModels.length; idx++) {
         if (clientClosed) return;
         const candidate = suggestionModels[idx];
+        const slotKey = getSlotKey(candidate.keyIndex, candidate.model);
+        if (deadKeyIndexes.has(candidate.keyIndex) || exhaustedSlots.has(slotKey)) {
+          continue;
+        }
         if (candidate.delayBeforeMs > 0) {
           await new Promise((r) => setTimeout(r, candidate.delayBeforeMs));
           if (clientClosed) return;
@@ -1807,7 +1947,7 @@ async function startServer() {
           if (candidate.thinkingLevel) {
             config.thinkingConfig = { thinkingLevel: candidate.thinkingLevel };
           }
-          const response = await ai.models.generateContent({
+          const response = await candidate.ai.models.generateContent({
             model: candidate.model,
             contents: `Story: ${story.title}\nScene: ${currentScene}\nRecent:\n${historyBlock}\n\nWrite 3-4 short, punchy roleplay replies the user can send next (<95 chars each).`,
             config,
@@ -1825,8 +1965,16 @@ async function startServer() {
         } catch (err) {
           lastError = err;
           if (clientClosed) return;
-          markModelCooldownIfTransient(candidate.model, err);
-          if (idx < suggestionModels.length - 1 && isRetryableStoryError(err)) {
+          const { isDaily, isFatalKey } = markSlotCooldown(candidate.keyIndex, candidate.model, err);
+          if (isDaily) exhaustedSlots.add(slotKey);
+          if (isFatalKey) deadKeyIndexes.add(candidate.keyIndex);
+
+          const hasRemaining = suggestionModels.slice(idx + 1).some(
+            (next) =>
+              !deadKeyIndexes.has(next.keyIndex) &&
+              !exhaustedSlots.has(getSlotKey(next.keyIndex, next.model))
+          );
+          if (hasRemaining && (isRetryableStoryError(err) || isFatalKey)) {
             continue;
           }
           throw err;
@@ -1842,7 +1990,7 @@ async function startServer() {
     } catch (err) {
       if (clientClosed) return;
       console.error('Suggestions error:', err);
-      const status = isTransientGeminiError(err) ? 503 : 500;
+      const status = isDailyQuotaError(err) ? 429 : isTransientGeminiError(err) ? 503 : 500;
       res.status(status).json({ error: extractFriendlyGeminiError(err, 'Unable to generate reply suggestions.') });
     }
   });

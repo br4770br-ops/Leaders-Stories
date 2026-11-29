@@ -71,7 +71,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             <div
               key={toast.id}
               role="status"
-              className={`pointer-events-auto rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md flex items-start gap-3 transition-all ${borderAccent}`}
+              className={`pointer-events-auto rounded-2xl border px-4 py-3 shadow-2xl flex items-start gap-3 transition-[transform,opacity] duration-200 ${borderAccent}`}
             >
               <Icon className="w-4 h-4 mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1 space-y-0.5">

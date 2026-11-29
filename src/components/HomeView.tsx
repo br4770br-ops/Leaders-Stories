@@ -374,110 +374,116 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )}
             </section>
 
-            {/* Kavana-Style Left/Right Swipeable Poster Carousel with Direct Chat Now */}
+            {/* Kavana-Style Compact Classic Collector Poster Carousel */}
             {posterDeckStories.length > 0 && (
               <section aria-label="Featured Story Posters" className="-mx-4 px-4">
                 <div
                   ref={posterDeckRef}
-                  className="flex gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar scroll-x-smooth pb-2"
+                  className="flex gap-3 overflow-x-auto snap-x snap-mandatory no-scrollbar scroll-x-smooth pb-2"
                 >
                   {posterDeckStories.map((story, idx) => {
                     const { lead, accent } = splitTitleWords(story.title);
                     const isFav = favoriteIds.has(story.id);
                     const hasActiveChat = conversations.some((c) => c.storyId === story.id);
+                    const editionNo = String(idx + 1).padStart(2, '0');
 
                     return (
                       <article
                         key={`poster-${story.id}`}
-                        className="group relative w-[74vw] max-w-[292px] sm:w-[236px] md:w-[252px] aspect-[3/4] shrink-0 snap-start rounded-3xl overflow-hidden bg-[#101118] border border-zinc-200/80 dark:border-white/[0.12] shadow-[0_14px_32px_rgba(0,0,0,0.42)]"
+                        className="group relative w-[46vw] max-w-[184px] sm:w-[174px] md:w-[188px] aspect-[3/4] shrink-0 snap-start rounded-[20px] p-[4px] bg-gradient-to-b from-amber-200/75 via-zinc-200/70 to-rose-200/60 dark:from-[#3A2E28] dark:via-[#16151C] dark:to-[#2B1820] border border-amber-900/20 dark:border-amber-200/20 shadow-[0_10px_24px_rgba(0,0,0,0.22)] dark:shadow-[0_14px_28px_rgba(0,0,0,0.48)]"
                       >
-                        <button
-                          type="button"
-                          onClick={() => onSelectStory(story)}
-                          aria-label={`Open ${story.title} details`}
-                          className="w-full h-full block text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E5233D]"
-                        >
-                          <StoryImage
-                            src={story.coverImage}
-                            alt={story.title}
-                            fallbackTitle={story.title}
-                            loading={idx < 3 ? 'eager' : 'lazy'}
-                            className="w-full h-full object-cover object-top contrast-[1.05] saturate-[1.07] transition-transform duration-200 ease-out group-hover:scale-[1.03]"
-                          />
-                          <div className="absolute inset-0 bg-gradient-to-t from-[#05060A] via-[#05060A]/45 to-black/20 pointer-events-none" />
-                          <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/50 to-transparent pointer-events-none" />
-                        </button>
+                        <div className="relative w-full h-full rounded-[16px] overflow-hidden bg-[#0E0F15] border border-black/15 dark:border-white/[0.14]">
+                          <button
+                            type="button"
+                            onClick={() => onSelectStory(story)}
+                            aria-label={`Open ${story.title} details`}
+                            className="w-full h-full block text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E5233D]"
+                          >
+                            <StoryImage
+                              src={story.coverImage}
+                              alt={story.title}
+                              fallbackTitle={story.title}
+                              loading={idx < 4 ? 'eager' : 'lazy'}
+                              className="w-full h-full object-cover object-top contrast-[1.05] saturate-[1.06] transition-transform duration-200 ease-out group-hover:scale-[1.03]"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#05060A] via-[#05060A]/45 to-black/20 pointer-events-none" />
+                            <div className="absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/55 to-transparent pointer-events-none" />
+                            <div className="absolute inset-1.5 rounded-[12px] border border-amber-100/15 pointer-events-none" />
+                          </button>
 
-                        {story.isNew && (
-                          <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-[#E5233D]/95 border border-white/15 text-[10px] font-bold uppercase tracking-wider text-white shadow-sm pointer-events-none">
-                            New
-                          </span>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleFavorite(story);
-                          }}
-                          aria-label={isFav ? `Remove ${story.title} from favourites` : `Save ${story.title} to favourites`}
-                          className="absolute top-2.5 right-2.5 min-w-[40px] min-h-[40px] rounded-full bg-black/65 border border-white/20 flex items-center justify-center text-white hover:bg-black/85 transition-transform duration-150 active:scale-95"
-                        >
-                          <Heart
-                            className={`w-4 h-4 transition-colors duration-150 ${
-                              isFav ? 'fill-[#E5233D] text-[#E5233D]' : 'text-white/95'
-                            }`}
-                          />
-                        </button>
-
-                        <div
-                          onClick={() => onSelectStory(story)}
-                          className="absolute inset-x-0 bottom-0 p-4 pt-12 space-y-2.5 cursor-pointer"
-                        >
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-200/95 tabular-nums truncate">
-                              <span className="text-[#FB7185] font-semibold truncate">
-                                {story.primaryCategory}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="inline-flex items-center gap-0.5 text-amber-300 shrink-0">
-                                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                                {story.rating.toFixed(1)}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="shrink-0">{story.chatCountLabel}</span>
-                            </div>
-
-                            <h3 className="leading-[1.06] tracking-tight line-clamp-2 drop-shadow-[0_3px_12px_rgba(0,0,0,0.95)] text-balance">
-                              <span className="font-editorial italic font-bold text-xl sm:text-[22px] text-white">
-                                {lead}
-                              </span>
-                              {accent && (
-                                <>
-                                  {' '}
-                                  <span className="font-display font-extrabold text-[19px] sm:text-[21px] text-[#FDA4AF]">
-                                    {accent}
-                                  </span>
-                                </>
-                              )}
-                            </h3>
-
-                            <p className="text-xs text-zinc-200/90 line-clamp-1">
-                              {story.tagline}
-                            </p>
+                          <div className="absolute top-2.5 left-2.5 flex items-center gap-1 text-[10px] font-bold tracking-wider pointer-events-none">
+                            <span className="font-editorial italic text-amber-200/95 drop-shadow">
+                              No.{editionNo}
+                            </span>
+                            {story.isNew && (
+                              <>
+                                <span className="text-white/50" aria-hidden="true">·</span>
+                                <span className="uppercase text-rose-300 drop-shadow">New</span>
+                              </>
+                            )}
                           </div>
 
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              onResumeConversation(story);
+                              onToggleFavorite(story);
                             }}
-                            className="w-full min-h-[44px] rounded-full bg-white text-[#0A0A0D] hover:bg-zinc-200 font-display text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xl transition-transform duration-150 active:scale-[0.98]"
+                            aria-label={isFav ? `Remove ${story.title} from favourites` : `Save ${story.title} to favourites`}
+                            className="absolute top-1.5 right-1.5 min-w-[40px] min-h-[40px] flex items-center justify-center transition-transform duration-150 active:scale-95"
                           >
-                            <MessageCircle className="w-4 h-4 shrink-0" />
-                            {hasActiveChat ? 'Continue Chat' : 'Chat now'}
+                            <span className="w-7 h-7 rounded-full bg-black/60 border border-amber-100/25 flex items-center justify-center text-white">
+                              <Heart
+                                className={`w-3.5 h-3.5 transition-colors duration-150 ${
+                                  isFav ? 'fill-[#E5233D] text-[#E5233D]' : 'text-white/95'
+                                }`}
+                              />
+                            </span>
                           </button>
+
+                          <div
+                            onClick={() => onSelectStory(story)}
+                            className="absolute inset-x-0 bottom-0 p-2.5 pt-8 space-y-2 cursor-pointer"
+                          >
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-200/90 tabular-nums truncate">
+                                <span className="text-amber-200/95 font-semibold truncate">
+                                  {story.primaryCategory}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="inline-flex items-center gap-0.5 text-amber-300 shrink-0">
+                                  <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                                  {story.rating.toFixed(1)}
+                                </span>
+                              </div>
+
+                              <h3 className="leading-[1.08] tracking-tight line-clamp-2 drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] text-balance">
+                                <span className="font-editorial italic font-bold text-[15px] sm:text-[16px] text-white">
+                                  {lead}
+                                </span>
+                                {accent && (
+                                  <>
+                                    {' '}
+                                    <span className="font-display font-extrabold text-[14px] sm:text-[15px] text-[#FDA4AF]">
+                                      {accent}
+                                    </span>
+                                  </>
+                                )}
+                              </h3>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onResumeConversation(story);
+                              }}
+                              className="w-full min-h-[40px] rounded-xl bg-[#FDFBF7] text-[#0A0A0D] hover:bg-amber-50 border border-amber-200/70 font-display text-[11.5px] font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-lg transition-transform duration-150 active:scale-[0.98]"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5 shrink-0 text-[#BE123C]" />
+                              {hasActiveChat ? 'Continue' : 'Chat now'}
+                            </button>
+                          </div>
                         </div>
                       </article>
                     );

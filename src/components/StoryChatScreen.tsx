@@ -143,7 +143,21 @@ const LANGUAGE_LABELS: Record<LanguageCode, string> = {
   english: 'English',
 };
 
+function isDailyOrFatalStoryErrorText(text: string): boolean {
+  const lower = (text || '').toLowerCase();
+  return (
+    lower.includes('daily') ||
+    lower.includes('perday') ||
+    lower.includes('generaterequestsperday') ||
+    lower.includes('billing-enabled') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('permission_denied') ||
+    lower.includes('service key error')
+  );
+}
+
 function isTransientStoryErrorText(text: string): boolean {
+  if (isDailyOrFatalStoryErrorText(text)) return false;
   const lower = (text || '').toLowerCase();
   return (
     lower.includes('busy') ||
@@ -412,7 +426,7 @@ function formatReadableError(err: unknown, fallback = 'Something went wrong. Ple
     lower.includes('billing-enabled') ||
     lower.includes('quota exceeded for metric')
   ) {
-    return 'Free AI daily request quota exceeded for this key. Add a billing-enabled API key in Settings > Secrets or retry later.';
+    return 'Free AI daily limit reached for this key. Add a billing-enabled key or retry later.';
   }
   if (
     lower.includes('503') ||
@@ -981,6 +995,20 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     }
   };
 
+  // Keep latest message visible (never clipped under error banners, Play Guide, or reply panels)
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || loadingInit) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 340) {
+      requestAnimationFrame(() => {
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+        }
+      });
+    }
+  }, [errorBanner, micStatusMessage, playGuideVisible, playGuideChoicesOpen, suggestionsOpen, loadingInit]);
+
   // Sync Turn-0 opening beats & starter choices cleanly if language is switched before user replies
   useEffect(() => {
     if (loadingInit) return;
@@ -1139,7 +1167,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
   }, [input]);
 
   const handleScroll = () => {
@@ -1378,8 +1406,11 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             fallbackData.error ||
             (fallbackResp.ok ? 'Empty story response' : 'Failed to generate next story scene.');
           lastFallbackErr = new Error(formatReadableError(rawErr, 'Failed to generate next story scene.'));
-          if (!isTransientStoryErrorText(rawErr) && !rawErr.toLowerCase().includes('empty')) {
-            throw lastFallbackErr;
+          if (
+            isDailyOrFatalStoryErrorText(rawErr) ||
+            (!isTransientStoryErrorText(rawErr) && !rawErr.toLowerCase().includes('empty'))
+          ) {
+            return Promise.reject(lastFallbackErr);
           }
         } catch (err) {
           if (controller.signal.aborted) {
@@ -1392,6 +1423,9 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
               err instanceof Error
                 ? err
                 : new Error(formatReadableError(err, 'Failed to generate next story scene.'));
+            if (isDailyOrFatalStoryErrorText(lastFallbackErr.message)) {
+              throw lastFallbackErr;
+            }
           }
         } finally {
           clearTimeout(fallbackTimeout);
@@ -1599,7 +1633,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     setSending(true);
     setStreamingBeats([]);
 
-    if (!overrideText) {
+    if (!overrideText || input.trim() === textToSend) {
       setInput('');
     }
 
@@ -1786,6 +1820,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       if (!isUnmountAbort) {
         setMessages((prev) => prev.filter((m) => m.id !== userMsgId));
         if (!overrideText) setInput(textToSend);
+        setPlayGuideChoicesOpen(false);
         setRetryAction({ type: 'send', text: textToSend, isChoice: isChoiceSelection });
         setErrorBanner(
           formatReadableError(
@@ -2667,7 +2702,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto touch-scroll px-3.5 sm:px-4 pt-2 pb-4 relative z-10"
+        className="flex-1 min-h-0 overflow-y-auto touch-scroll px-3.5 sm:px-4 pt-2 pb-5 relative z-10"
       >
         <div className="max-w-3xl mx-auto space-y-4">
           {/* Swipeable Scene & Character Showcase Carousel */}
@@ -2675,7 +2710,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             <div
               ref={carouselRef}
               onScroll={handleCarouselScroll}
-              className="flex items-center gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory px-[calc(50%-122px)] sm:px-[calc(50%-136px)] py-1.5"
+              className="flex items-center gap-3 overflow-x-auto no-scrollbar scroll-x-smooth snap-x snap-mandatory px-[calc(50%-122px)] sm:px-[calc(50%-136px)] py-1.5"
             >
               {showcaseSlides.map((slide, idx) => {
                 const isActive = idx === activeSlide;
@@ -2816,7 +2851,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
               </div>
 
               <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-x-smooth">
                   {effectiveCharacters.map((c) => (
                     <button
                       key={c.id}
@@ -3150,7 +3185,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             </div>
           )}
           {errorBanner && (
-            <div className="rounded-xl bg-red-500/15 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-200 flex items-center justify-between gap-2.5">
+            <div className="rounded-xl bg-red-500/15 border border-red-500/30 px-3 py-2 text-[11.5px] text-red-100 flex items-center justify-between gap-2">
               <span className="flex-1 leading-snug">{errorBanner}</span>
               {retryAction && !sending && (
                 <button
@@ -3167,7 +3202,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                       void handleRegenerateLatest();
                     }
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-white font-semibold flex items-center gap-1 shrink-0 transition ${
+                  className={`px-2.5 py-1.5 rounded-lg text-white font-semibold flex items-center gap-1 shrink-0 transition ${
                     isYours ? 'bg-[#1D4ED8] hover:bg-[#1E40AF]' : 'bg-[#BE123C] hover:bg-[#9F1239]'
                   }`}
                 >
@@ -3190,7 +3225,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           )}
 
           {micStatusMessage && (
-            <div className="rounded-xl bg-amber-500/15 border border-amber-500/30 px-3.5 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
+            <div className="rounded-xl bg-amber-500/15 border border-amber-500/30 px-3 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
               <span>{micStatusMessage}</span>
               <button type="button" onClick={() => setMicStatusMessage(null)}>
                 <X className="w-4 h-4" />
@@ -3206,7 +3241,9 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                   setPlayGuideChoicesOpen((prev) => !prev);
                 }
               }}
-              className={`rounded-2xl px-4 py-3 transition-colors border ${
+              className={`rounded-2xl transition-colors border ${
+                errorBanner ? 'px-3 py-2' : 'px-3.5 py-2.5'
+              } ${
                 isYours
                   ? 'bg-[#091124]/95 border-sky-400/28 shadow-[0_8px_24px_rgba(14,116,144,0.16)]'
                   : 'bg-[#101118]/95 border-dashed border-amber-400/30 shadow-[0_8px_24px_rgba(0,0,0,0.3)]'
@@ -3220,12 +3257,12 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             >
               <div className="flex items-center justify-between gap-2">
                 <div
-                  className={`flex items-center gap-2 ${
+                  className={`flex items-center gap-1.5 ${
                     isYours ? 'text-sky-300' : 'text-amber-300/90'
                   }`}
                 >
-                  <BookOpen className="w-4 h-4 shrink-0" />
-                  <span className="text-[13.5px] font-bold tracking-tight">Play Guide</span>
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span className="text-[12.5px] font-bold tracking-tight">Play Guide</span>
                 </div>
                 <button
                   type="button"
@@ -3239,15 +3276,19 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <p className="text-[14.5px] sm:text-[15px] font-medium text-white/95 leading-snug mt-1.5">
+              <p
+                className={`font-medium text-white/95 leading-snug mt-1 ${
+                  errorBanner ? 'text-[12.5px] line-clamp-2' : 'text-[13.5px] sm:text-[14.5px]'
+                }`}
+              >
                 {story.playGuide?.[preferredLanguage] ||
                   story.playGuide?.hinglish ||
                   story.tagline}
               </p>
 
-              {playGuideChoicesOpen && activeChoices.length > 0 && !sending && (
+              {playGuideChoicesOpen && activeChoices.length > 0 && !sending && !errorBanner && (
                 <div
-                  className="mt-2.5 pt-2.5 border-t border-white/[0.08] flex gap-2 overflow-x-auto no-scrollbar pb-0.5"
+                  className="mt-2 pt-2 border-t border-white/[0.08] flex gap-2 overflow-x-auto no-scrollbar scroll-x-smooth pb-0.5"
                   onClick={(e) => e.stopPropagation()}
                 >
                   {activeChoices.map((choice, idx) => (
@@ -3258,7 +3299,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                         setPlayGuideChoicesOpen(false);
                         void handleSend(choice, true);
                       }}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition border ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition border ${
                         isYours
                           ? 'bg-[#0E1A35] hover:bg-[#16274D] border-sky-400/35'
                           : 'bg-[#1D1519] hover:bg-[#291B22] border-rose-400/30'
@@ -3273,8 +3314,8 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           )}
 
           {/* Optional Story Choices when Play Guide is hidden */}
-          {!playGuideVisible && activeChoices.length > 0 && !sending && !endingReached && (
-            <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          {!playGuideVisible && !errorBanner && activeChoices.length > 0 && !sending && !endingReached && (
+            <div className="flex gap-2 overflow-x-auto no-scrollbar scroll-x-smooth pb-0.5">
               {activeChoices.map((choice, idx) => (
                 <button
                   key={idx}
@@ -3386,7 +3427,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                       ? `Message ${primaryChar?.name || 'her'} privately...`
                       : 'Type your response or action...'
                 }
-                className="flex-1 bg-transparent text-[15px] text-white placeholder:text-zinc-500 resize-none max-h-28 py-2 px-1 focus:outline-none"
+                className="flex-1 bg-transparent text-[15px] text-white placeholder:text-zinc-500 resize-none max-h-24 py-2 px-1 focus:outline-none"
               />
               {enableAiSuggestions && (
                 <button

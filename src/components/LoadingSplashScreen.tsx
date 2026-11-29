@@ -28,7 +28,7 @@ const SPLASH_BACKDROPS: SplashBackdropItem[] = [
   { url: '/src/assets/images/yours_kavya_glam_1795804144876.jpg', caption: 'Yours · Kavya in Courtyard Drizzle' },
   { url: '/src/assets/images/yours_rhea_glam_1795804144988.jpg', caption: 'Yours · Rhea Late-Night Stream' },
   { url: '/src/assets/images/yours_meera_glam_1795804145974.jpg', caption: 'Yours · Meera Under Jaipur Stars' },
-  { url: '/src/assets/images/scene_campus_corridor_1795460773005.jpg', caption: "She Hates Me · St. Xavier's Campus" },
+  { url: '/src/assets/images/she_hates_me/cover_poster.jpg', caption: "She Hates Me · St. Xavier's Campus" },
   { url: '/src/assets/images/cover_rajkumari_bodyguard_1795801727419.jpg', caption: 'Rajkumari Ka Bodyguard · Udaipur' },
   { url: '/src/assets/images/zoya_drift_portrait_1795516300100.jpg', caption: 'Neon Ronin · Neo-Tokyo 2099' },
   { url: '/src/assets/images/cover_navratri_raat_1795801729947.jpg', caption: 'Navratri Ki Woh Raat · Ahmedabad' },
