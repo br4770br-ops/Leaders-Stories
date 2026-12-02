@@ -79,7 +79,7 @@ export const DEFAULT_APP_SETTINGS: AppSettingsConfig = {
   enableVoiceInput: true,
   enableAiSuggestions: true,
   primaryAiProvider: 'gemini',
-  primaryAiModel: 'gemini-3.1-flash-lite',
+  primaryAiModel: 'gemini-4-hydrogen',
   secondaryAiProvider: 'groq',
   secondaryAiModel: 'llama-3.1-8b-instant',
   primaryProviderEnabled: true,

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import { ArrowUpDown, Search as SearchIcon, X } from 'lucide-react';
 import { STORY_CATEGORIES } from '../data/stories';
 import type { StoryCategory, StoryDefinition } from '../types/story';
@@ -13,18 +13,19 @@ interface SearchViewProps {
 
 type SortMode = 'popular' | 'rating' | 'newest';
 
-export const SearchView: React.FC<SearchViewProps> = ({
+export const SearchView: React.FC<SearchViewProps> = React.memo(({
   stories,
   favoriteIds,
   onSelectStory,
   onToggleFavorite,
 }) => {
   const [queryText, setQueryText] = useState('');
+  const deferredQuery = useDeferredValue(queryText);
   const [selectedCategory, setSelectedCategory] = useState<StoryCategory | 'All'>('All');
   const [sortBy, setSortBy] = useState<SortMode>('popular');
 
   const results = useMemo(() => {
-    const q = queryText.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     const filtered = stories.filter((story) => {
       const catMatch =
         selectedCategory === 'All' ||
@@ -53,11 +54,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
       if (sortBy === 'newest') return (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0);
       return b.chatCountNumeric - a.chatCountNumeric;
     });
-  }, [stories, queryText, selectedCategory, sortBy]);
+  }, [stories, deferredQuery, selectedCategory, sortBy]);
 
   return (
     <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-24 animate-view-enter">
-      <header className="sticky top-0 z-30 bg-[var(--bg-canvas)]/95 backdrop-blur-xl border-b border-zinc-200 dark:border-white/[0.06] pt-safe px-4 py-3 space-y-3">
+      <header className="sticky top-0 z-30 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-b border-zinc-200 dark:border-white/[0.06] pt-safe px-4 py-3 space-y-3">
         <div className="max-w-7xl mx-auto space-y-3">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
@@ -158,4 +159,4 @@ export const SearchView: React.FC<SearchViewProps> = ({
       </main>
     </div>
   );
-};
+});

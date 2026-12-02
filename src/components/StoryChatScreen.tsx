@@ -1,4 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowDown,
@@ -404,6 +412,343 @@ function formatReadableError(
   return sanitizeUserFacingStoryNotice(err, fallback);
 }
 
+interface ChatMessageRowProps {
+  msg: ChatTurnMessage;
+  isLatestStoryMsg: boolean;
+  canUndo: boolean;
+  meters?: RelationshipMeterValue[];
+  relationshipMeterDefs: StoryDefinition['relationshipMeters'];
+  storySetting: string;
+  characters: StoryCharacter[];
+  isYours: boolean;
+  characterPortraitMap: Map<string, string>;
+  characterAccentMap: Map<string, string>;
+  characterRoleMap: Map<string, string>;
+  sending: boolean;
+  endingReached: string;
+  msgMenuOpen: boolean;
+  playGuideVisible: boolean;
+  copiedToast: boolean;
+  onToggleMsgMenu: () => void;
+  onCloseMsgMenu: () => void;
+  onContinueScene: () => void;
+  onRegenerateLatest: () => void;
+  onUndoLastTurn: () => void;
+  onCopyLatest: (msg: ChatTurnMessage) => void;
+  onTogglePlayGuide: () => void;
+  onInspectSpeaker: (speakerName: string) => void;
+}
+
+const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
+  ({
+    msg,
+    isLatestStoryMsg,
+    canUndo,
+    meters,
+    relationshipMeterDefs,
+    storySetting,
+    characters,
+    isYours,
+    characterPortraitMap,
+    characterAccentMap,
+    characterRoleMap,
+    sending,
+    endingReached,
+    msgMenuOpen,
+    playGuideVisible,
+    copiedToast,
+    onToggleMsgMenu,
+    onCloseMsgMenu,
+    onContinueScene,
+    onRegenerateLatest,
+    onUndoLastTurn,
+    onCopyLatest,
+    onTogglePlayGuide,
+    onInspectSpeaker,
+  }) => {
+    const characterCards = useMemo(
+      () => (msg.role === 'story' ? groupBeatsIntoCharacterCards(msg.beats || [], characters) : []),
+      [msg.role, msg.beats, characters]
+    );
+
+    if (msg.role === 'user') {
+      return (
+        <div className="flex justify-end">
+          <div
+            className={`max-w-[84%] sm:max-w-[75%] rounded-2xl rounded-br-sm px-4 py-3 text-[15px] leading-relaxed text-white shadow-md border ${
+              isYours
+                ? 'bg-gradient-to-br from-[#1E40AF] to-[#0369A1] border-sky-300/30 shadow-[0_10px_26px_rgba(29,78,216,0.28)]'
+                : 'bg-gradient-to-br from-[#9F1239] to-[#7F1D1D] border-rose-200/20'
+            }`}
+          >
+            <p className="whitespace-pre-wrap break-words">{msg.userText}</p>
+            <div className="flex justify-end mt-1">
+              <CheckCheck className="w-3.5 h-3.5 text-white/75" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const metersToDisplay = isLatestStoryMsg ? meters || [] : msg.metersSnapshot || [];
+
+    return (
+      <div className="flex flex-col items-start space-y-3">
+        {characterCards.map((cardBeats, cardIdx) => {
+          const spokenBeat = cardBeats.find((b) => b.type === 'dialogue');
+          const cardSpeaker = spokenBeat?.speakerName || characters[0]?.name || '';
+          const cardAccent = isYours
+            ? '#38BDF8'
+            : characterAccentMap.get(cardSpeaker.toLowerCase()) ||
+              characterAccentMap.get(cardSpeaker.split(' ')[0]?.toLowerCase() || '') ||
+              '#FDA4AF';
+
+          return (
+            <div
+              key={`${msg.id}_card_${cardIdx}`}
+              className={`w-full max-w-[94%] sm:max-w-[86%] rounded-2xl rounded-bl-sm px-4 py-3.5 space-y-3 relative overflow-hidden ${
+                isYours
+                  ? 'bg-gradient-to-br from-[#0D1730] to-[#080E1E] border border-sky-400/25 shadow-[0_14px_34px_rgba(2,10,30,0.65)]'
+                  : 'bg-[#14151D] border border-white/[0.09] shadow-[0_12px_30px_rgba(0,0,0,0.45)]'
+              }`}
+            >
+              <div
+                className={`pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent ${
+                  isYours ? 'via-sky-400/50' : 'via-rose-300/30'
+                } to-transparent`}
+              />
+
+              {cardIdx === 0 && msg.responseSource === 'fallback' && (
+                <div
+                  className={`flex items-center gap-1.5 text-[10.5px] font-medium ${
+                    isYours ? 'text-sky-300/80' : 'text-amber-300/85'
+                  }`}
+                >
+                  <BookOpen className="w-3 h-3 shrink-0" />
+                  <span>Story Continuity Mode · Saved Progress</span>
+                </div>
+              )}
+
+              {isLatestStoryMsg && cardIdx === 0 && metersToDisplay.length > 0 && (
+                <div
+                  className={`flex flex-wrap items-center gap-x-4 gap-y-1.5 pb-2.5 border-b text-[12.5px] font-semibold tabular-nums ${
+                    isYours ? 'border-sky-300/15' : 'border-white/[0.08]'
+                  }`}
+                >
+                  {metersToDisplay.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`flex items-center gap-1.5 ${
+                        isYours ? 'text-sky-100' : 'text-zinc-200'
+                      }`}
+                    >
+                      <span>{m.emoji}</span>
+                      <span className={isYours ? 'text-sky-200/75' : 'text-zinc-400'}>
+                        {m.label}:
+                      </span>
+                      <span className="text-white">
+                        {m.value}/
+                        {relationshipMeterDefs.find((d) => d.id === m.id)?.max ?? 100}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-3">
+                {cardBeats.map((beat, bIdx) => {
+                  if (beat.type === 'narration') {
+                    return (
+                      <p
+                        key={bIdx}
+                        className={`font-editorial italic text-[14.5px] sm:text-[15px] leading-relaxed ${
+                          isYours ? 'text-sky-100/75' : 'text-zinc-300/85'
+                        }`}
+                      >
+                        {cleanBeatMarkdown(beat.text)}
+                      </p>
+                    );
+                  }
+
+                  const speaker = beat.speakerName || characters[0]?.name || 'Character';
+                  const cleanSpeech = cleanDialogueBeatText(beat.text, speaker, characters);
+                  const portrait =
+                    characterPortraitMap.get(speaker.toLowerCase()) ||
+                    characterPortraitMap.get(speaker.split(' ')[0]?.toLowerCase() || '') ||
+                    (!isYours
+                      ? matchCharacterPortraitUrl({ name: speaker, storySetting })
+                      : undefined);
+                  const speakerRole =
+                    characterRoleMap.get(speaker.toLowerCase()) ||
+                    characterRoleMap.get(speaker.split(' ')[0]?.toLowerCase() || '');
+
+                  return (
+                    <div key={bIdx} className="flex items-start gap-3">
+                      {portrait && (
+                        <button
+                          type="button"
+                          onClick={() => onInspectSpeaker(speaker)}
+                          aria-label={`View ${speaker} portrait fullscreen`}
+                          className="mt-0.5 shrink-0 rounded-full focus:outline-none hover:scale-105 transition-transform"
+                        >
+                          <StoryImage
+                            src={portrait}
+                            alt={speaker}
+                            className={`w-9 h-9 rounded-full object-cover object-top ring-1 ${
+                              isYours ? 'ring-sky-300/50' : 'ring-white/25'
+                            }`}
+                          />
+                        </button>
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-baseline gap-2 flex-wrap">
+                          <span
+                            className={`font-editorial italic text-[15px] font-bold tracking-tight ${
+                              isYours ? 'text-sky-100' : 'text-white'
+                            }`}
+                          >
+                            {speaker}
+                          </span>
+                          {speakerRole && (
+                            <span
+                              className="text-[11px] font-medium truncate"
+                              style={{ color: isYours ? '#7DD3FC' : cardAccent }}
+                            >
+                              {speakerRole}
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className={`text-[15px] leading-relaxed ${
+                            isYours ? 'text-white' : 'text-zinc-100'
+                          }`}
+                        >
+                          “{cleanSpeech}”
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+
+        {/* Scene Fast-Forward & Options below latest story message */}
+        {isLatestStoryMsg && !sending && !endingReached && (
+          <div className="relative flex items-center gap-2.5 mt-2 pl-0.5">
+            <button
+              type="button"
+              onClick={onContinueScene}
+              aria-label="Continue scene"
+              title="Auto-advance scene (>>)"
+              className={`w-10 h-10 rounded-full flex items-center justify-center text-white shadow-md transition active:scale-95 border ${
+                isYours
+                  ? 'bg-[#0C1732] hover:bg-[#132248] border-sky-400/35 text-sky-200'
+                  : 'bg-[#1D1E26] hover:bg-[#282934] border-white/[0.10]'
+              }`}
+            >
+              <FastForward className="w-4 h-4 fill-current" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleMsgMenu}
+              aria-label={isYours ? 'Companion gear options' : 'More message options'}
+              title={isYours ? 'Suite options' : 'Message options'}
+              className={`w-10 h-10 rounded-full flex items-center justify-center shadow-md transition active:scale-95 border ${
+                isYours
+                  ? 'bg-[#0C1732] hover:bg-[#132248] border-sky-400/40 text-sky-400 shadow-[0_0_14px_rgba(56,189,248,0.18)]'
+                  : 'bg-[#1D1E26] hover:bg-[#282934] border-white/[0.10] text-white'
+              }`}
+            >
+              {isYours ? (
+                <Cog className="w-4 h-4 text-sky-400" />
+              ) : (
+                <MoreHorizontal className="w-4 h-4 text-white" />
+              )}
+            </button>
+
+            {copiedToast && (
+              <span className="text-xs font-medium text-emerald-400 pl-1">
+                Copied!
+              </span>
+            )}
+
+            {msgMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={onCloseMsgMenu}
+                  aria-hidden="true"
+                />
+                <div
+                  className={`absolute left-0 bottom-12 w-56 rounded-2xl shadow-2xl p-1.5 z-40 space-y-0.5 border ${
+                    isYours
+                      ? 'bg-[#091226] border-sky-300/25'
+                      : 'bg-[#171820] border-white/[0.12]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={onRegenerateLatest}
+                    className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-100 hover:bg-white/5 flex items-center gap-2.5 transition"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        isYours ? 'text-sky-400' : 'text-rose-400'
+                      }`}
+                    />
+                    <span>Regenerate response</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onUndoLastTurn}
+                    disabled={!canUndo}
+                    className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-100 hover:bg-white/5 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2.5 transition"
+                  >
+                    <Undo2 className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Undo last turn</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onCopyLatest(msg)}
+                    className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-100 hover:bg-white/5 flex items-center gap-2.5 transition"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-zinc-300" />
+                    <span>Copy message text</span>
+                  </button>
+
+                  <div
+                    className={`border-t my-1 ${
+                      isYours ? 'border-sky-300/15' : 'border-white/10'
+                    }`}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={onTogglePlayGuide}
+                    className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-white/5 flex items-center gap-2.5 transition"
+                  >
+                    <BookOpen
+                      className={`w-3.5 h-3.5 ${
+                        isYours ? 'text-sky-400' : 'text-amber-400'
+                      }`}
+                    />
+                    <span>{playGuideVisible ? 'Hide Play Guide' : 'Show Play Guide'}</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+
 interface ChatMessageListProps {
   messages: ChatTurnMessage[];
   meters: RelationshipMeterValue[];
@@ -456,297 +801,248 @@ const ChatMessageList: React.FC<ChatMessageListProps> = React.memo(
       () => messages.reduce((lastIdx, m, i) => (m.role === 'story' ? i : lastIdx), -1),
       [messages]
     );
+    const hasMultipleMessages = messages.length > 1;
 
     return (
       <>
         {messages.map((msg, idx) => {
           const isLatestStoryMsg = msg.role === 'story' && idx === latestStoryIdx;
-
-          if (msg.role === 'user') {
-            return (
-              <div key={msg.id} className="flex justify-end">
-                <div
-                  className={`max-w-[84%] sm:max-w-[75%] rounded-2xl rounded-br-sm px-4 py-3 text-[15px] leading-relaxed text-white shadow-md border ${
-                    isYours
-                      ? 'bg-gradient-to-br from-[#1E40AF] to-[#0369A1] border-sky-300/30 shadow-[0_10px_26px_rgba(29,78,216,0.28)]'
-                      : 'bg-gradient-to-br from-[#9F1239] to-[#7F1D1D] border-rose-200/20'
-                  }`}
-                >
-                  <p className="whitespace-pre-wrap break-words">{msg.userText}</p>
-                  <div className="flex justify-end mt-1">
-                    <CheckCheck className="w-3.5 h-3.5 text-white/75" />
-                  </div>
-                </div>
-              </div>
-            );
-          }
-
-          const metersToDisplay = isLatestStoryMsg ? meters : msg.metersSnapshot || [];
-          const characterCards = groupBeatsIntoCharacterCards(msg.beats || [], characters);
-
           return (
-            <div key={msg.id} className="flex flex-col items-start space-y-3">
-              {characterCards.map((cardBeats, cardIdx) => {
-                const spokenBeat = cardBeats.find((b) => b.type === 'dialogue');
-                const cardSpeaker = spokenBeat?.speakerName || characters[0]?.name || '';
-                const cardAccent = isYours
-                  ? '#38BDF8'
-                  : characterAccentMap.get(cardSpeaker.toLowerCase()) ||
-                    characterAccentMap.get(cardSpeaker.split(' ')[0]?.toLowerCase() || '') ||
-                    '#FDA4AF';
-
-                return (
-                  <div
-                    key={`${msg.id}_card_${cardIdx}`}
-                    className={`w-full max-w-[94%] sm:max-w-[86%] rounded-2xl rounded-bl-sm px-4 py-3.5 space-y-3 relative overflow-hidden ${
-                      isYours
-                        ? 'bg-gradient-to-br from-[#0D1730] to-[#080E1E] border border-sky-400/25 shadow-[0_14px_34px_rgba(2,10,30,0.65)]'
-                        : 'bg-[#14151D] border border-white/[0.09] shadow-[0_12px_30px_rgba(0,0,0,0.45)]'
-                    }`}
-                  >
-                    <div
-                      className={`pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent ${
-                        isYours ? 'via-sky-400/50' : 'via-rose-300/30'
-                      } to-transparent`}
-                    />
-
-                    {cardIdx === 0 && msg.responseSource === 'fallback' && (
-                      <div
-                        className={`flex items-center gap-1.5 text-[10.5px] font-medium ${
-                          isYours ? 'text-sky-300/80' : 'text-amber-300/85'
-                        }`}
-                      >
-                        <BookOpen className="w-3 h-3 shrink-0" />
-                        <span>Story Continuity Mode · Saved Progress</span>
-                      </div>
-                    )}
-
-                    {isLatestStoryMsg && cardIdx === 0 && metersToDisplay.length > 0 && (
-                      <div
-                        className={`flex flex-wrap items-center gap-x-4 gap-y-1.5 pb-2.5 border-b text-[12.5px] font-semibold tabular-nums ${
-                          isYours ? 'border-sky-300/15' : 'border-white/[0.08]'
-                        }`}
-                      >
-                        {metersToDisplay.map((m) => (
-                          <div
-                            key={m.id}
-                            className={`flex items-center gap-1.5 ${
-                              isYours ? 'text-sky-100' : 'text-zinc-200'
-                            }`}
-                          >
-                            <span>{m.emoji}</span>
-                            <span className={isYours ? 'text-sky-200/75' : 'text-zinc-400'}>
-                              {m.label}:
-                            </span>
-                            <span className="text-white">
-                              {m.value}/
-                              {story.relationshipMeters.find((d) => d.id === m.id)?.max ?? 100}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="space-y-3">
-                      {cardBeats.map((beat, bIdx) => {
-                        if (beat.type === 'narration') {
-                          return (
-                            <p
-                              key={bIdx}
-                              className={`font-editorial italic text-[14.5px] sm:text-[15px] leading-relaxed ${
-                                isYours ? 'text-sky-100/75' : 'text-zinc-300/85'
-                              }`}
-                            >
-                              {cleanBeatMarkdown(beat.text)}
-                            </p>
-                          );
-                        }
-
-                        const speaker =
-                          beat.speakerName || characters[0]?.name || 'Character';
-                        const cleanSpeech = cleanDialogueBeatText(
-                          beat.text,
-                          speaker,
-                          characters
-                        );
-                        const portrait =
-                          characterPortraitMap.get(speaker.toLowerCase()) ||
-                          characterPortraitMap.get(speaker.split(' ')[0]?.toLowerCase() || '') ||
-                          (!isYours
-                            ? matchCharacterPortraitUrl({ name: speaker, storySetting: story.setting })
-                            : undefined);
-                        const speakerRole =
-                          characterRoleMap.get(speaker.toLowerCase()) ||
-                          characterRoleMap.get(speaker.split(' ')[0]?.toLowerCase() || '');
-
-                        return (
-                          <div key={bIdx} className="flex items-start gap-3">
-                            {portrait && (
-                              <button
-                                type="button"
-                                onClick={() => onInspectSpeaker(speaker)}
-                                aria-label={`View ${speaker} portrait fullscreen`}
-                                className="mt-0.5 shrink-0 rounded-full focus:outline-none hover:scale-105 transition-transform"
-                              >
-                                <StoryImage
-                                  src={portrait}
-                                  alt={speaker}
-                                  className={`w-9 h-9 rounded-full object-cover object-top ring-1 ${
-                                    isYours ? 'ring-sky-300/50' : 'ring-white/25'
-                                  }`}
-                                />
-                              </button>
-                            )}
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex items-baseline gap-2 flex-wrap">
-                                <span
-                                  className={`font-editorial italic text-[15px] font-bold tracking-tight ${
-                                    isYours ? 'text-sky-100' : 'text-white'
-                                  }`}
-                                >
-                                  {speaker}
-                                </span>
-                                {speakerRole && (
-                                  <span
-                                    className="text-[11px] font-medium truncate"
-                                    style={{ color: isYours ? '#7DD3FC' : cardAccent }}
-                                  >
-                                    {speakerRole}
-                                  </span>
-                                )}
-                              </div>
-                              <p
-                                className={`text-[15px] leading-relaxed ${
-                                  isYours ? 'text-white' : 'text-zinc-100'
-                                }`}
-                              >
-                                “{cleanSpeech}”
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {/* Scene Fast-Forward & Options below latest story message */}
-              {isLatestStoryMsg && !sending && !endingReached && (
-                <div className="relative flex items-center gap-2.5 mt-2 pl-0.5">
-                  <button
-                    type="button"
-                    onClick={onContinueScene}
-                    aria-label="Continue scene"
-                    title="Auto-advance scene (>>)"
-                    className={`w-10 h-10 rounded-full flex items-center justify-center text-white shadow-md transition active:scale-95 border ${
-                      isYours
-                        ? 'bg-[#0C1732] hover:bg-[#132248] border-sky-400/35 text-sky-200'
-                        : 'bg-[#1D1E26] hover:bg-[#282934] border-white/[0.10]'
-                    }`}
-                  >
-                    <FastForward className="w-4 h-4 fill-current" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onToggleMsgMenu}
-                    aria-label={isYours ? 'Companion gear options' : 'More message options'}
-                    title={isYours ? 'Suite options' : 'Message options'}
-                    className={`w-10 h-10 rounded-full flex items-center justify-center shadow-md transition active:scale-95 border ${
-                      isYours
-                        ? 'bg-[#0C1732] hover:bg-[#132248] border-sky-400/40 text-sky-400 shadow-[0_0_14px_rgba(56,189,248,0.18)]'
-                        : 'bg-[#1D1E26] hover:bg-[#282934] border-white/[0.10] text-white'
-                    }`}
-                  >
-                    {isYours ? (
-                      <Cog className="w-4 h-4 text-sky-400" />
-                    ) : (
-                      <MoreHorizontal className="w-4 h-4 text-white" />
-                    )}
-                  </button>
-
-                  {copiedToast && (
-                    <span className="text-xs font-medium text-emerald-400 pl-1">
-                      Copied!
-                    </span>
-                  )}
-
-                  {msgMenuOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-30"
-                        onClick={onCloseMsgMenu}
-                        aria-hidden="true"
-                      />
-                      <div
-                        className={`absolute left-0 bottom-12 w-56 rounded-2xl shadow-2xl p-1.5 z-40 space-y-0.5 border ${
-                          isYours
-                            ? 'bg-[#091226] border-sky-300/25'
-                            : 'bg-[#171820] border-white/[0.12]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={onRegenerateLatest}
-                          className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-100 hover:bg-white/5 flex items-center gap-2.5 transition"
-                        >
-                          <RefreshCw
-                            className={`w-3.5 h-3.5 ${
-                              isYours ? 'text-sky-400' : 'text-rose-400'
-                            }`}
-                          />
-                          <span>Regenerate response</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={onUndoLastTurn}
-                          disabled={messages.length <= 1}
-                          className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-100 hover:bg-white/5 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2.5 transition"
-                        >
-                          <Undo2 className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Undo last turn</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => onCopyLatest(msg)}
-                          className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-100 hover:bg-white/5 flex items-center gap-2.5 transition"
-                        >
-                          <Copy className="w-3.5 h-3.5 text-zinc-300" />
-                          <span>Copy message text</span>
-                        </button>
-
-                        <div
-                          className={`border-t my-1 ${
-                            isYours ? 'border-sky-300/15' : 'border-white/10'
-                          }`}
-                        />
-
-                        <button
-                          type="button"
-                          onClick={onTogglePlayGuide}
-                          className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-white/5 flex items-center gap-2.5 transition"
-                        >
-                          <BookOpen
-                            className={`w-3.5 h-3.5 ${
-                              isYours ? 'text-sky-400' : 'text-amber-400'
-                            }`}
-                          />
-                          <span>{playGuideVisible ? 'Hide Play Guide' : 'Show Play Guide'}</span>
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
+            <ChatMessageRow
+              key={msg.id}
+              msg={msg}
+              isLatestStoryMsg={isLatestStoryMsg}
+              canUndo={isLatestStoryMsg ? hasMultipleMessages : false}
+              meters={isLatestStoryMsg ? meters : undefined}
+              relationshipMeterDefs={story.relationshipMeters}
+              storySetting={story.setting}
+              characters={characters}
+              isYours={isYours}
+              characterPortraitMap={characterPortraitMap}
+              characterAccentMap={characterAccentMap}
+              characterRoleMap={characterRoleMap}
+              sending={isLatestStoryMsg ? sending : false}
+              endingReached={isLatestStoryMsg ? endingReached : ''}
+              msgMenuOpen={isLatestStoryMsg ? msgMenuOpen : false}
+              playGuideVisible={isLatestStoryMsg ? playGuideVisible : false}
+              copiedToast={isLatestStoryMsg ? copiedToast : false}
+              onToggleMsgMenu={onToggleMsgMenu}
+              onCloseMsgMenu={onCloseMsgMenu}
+              onContinueScene={onContinueScene}
+              onRegenerateLatest={onRegenerateLatest}
+              onUndoLastTurn={onUndoLastTurn}
+              onCopyLatest={onCopyLatest}
+              onTogglePlayGuide={onTogglePlayGuide}
+              onInspectSpeaker={onInspectSpeaker}
+            />
           );
         })}
       </>
     );
   }
+);
+
+interface ChatComposerHandle {
+  getDraft: () => string;
+  setDraft: (text: string, focus?: boolean) => void;
+  clearIfMatches: (text: string) => void;
+}
+
+interface ChatComposerBarProps {
+  isYours: boolean;
+  primaryCharName?: string;
+  sending: boolean;
+  loadingInit: boolean;
+  isListening: boolean;
+  enableAiSuggestions: boolean;
+  enableVoiceInput: boolean;
+  suggestionsOpen: boolean;
+  onSendMessage: (text: string, isChoiceSelection?: boolean) => void;
+  onToggleSuggestions: () => void;
+  onToggleMic: () => void;
+  onOpenSuiteMenu: () => void;
+}
+
+const ChatComposerBar = React.memo(
+  forwardRef<ChatComposerHandle, ChatComposerBarProps>(
+    (
+      {
+        isYours,
+        primaryCharName,
+        sending,
+        loadingInit,
+        isListening,
+        enableAiSuggestions,
+        enableVoiceInput,
+        suggestionsOpen,
+        onSendMessage,
+        onToggleSuggestions,
+        onToggleMic,
+        onOpenSuiteMenu,
+      },
+      ref
+    ) => {
+      const [draft, setDraft] = useState('');
+      const draftRef = useRef(draft);
+      draftRef.current = draft;
+      const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+      const resizeRafRef = useRef<number | null>(null);
+      const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+      useImperativeHandle(
+        ref,
+        () => ({
+          getDraft: () => draftRef.current,
+          setDraft: (text: string, focus = false) => {
+            setDraft(text);
+            if (focus) {
+              if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+              focusTimerRef.current = setTimeout(() => textareaRef.current?.focus(), 40);
+            }
+          },
+          clearIfMatches: (text: string) => {
+            if (draftRef.current.trim() === text.trim()) {
+              setDraft('');
+            }
+          },
+        }),
+        []
+      );
+
+      useEffect(() => {
+        if (resizeRafRef.current !== null) cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = requestAnimationFrame(() => {
+          resizeRafRef.current = null;
+          const el = textareaRef.current;
+          if (!el) return;
+          el.style.height = 'auto';
+          el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
+        });
+        return () => {
+          if (resizeRafRef.current !== null) {
+            cancelAnimationFrame(resizeRafRef.current);
+            resizeRafRef.current = null;
+          }
+        };
+      }, [draft]);
+
+      useEffect(() => {
+        return () => {
+          if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+        };
+      }, []);
+
+      const submitDraft = () => {
+        const trimmed = draftRef.current.trim();
+        if (!trimmed || sending || loadingInit) return;
+        onSendMessage(trimmed, false);
+      };
+
+      const hasDraft = draft.trim().length > 0;
+
+      return (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitDraft();
+          }}
+          className="flex items-end gap-2"
+        >
+          <div
+            className={`flex-1 flex items-end rounded-full pl-2.5 pr-1.5 py-1.5 shadow-lg transition-colors border ${
+              isYours
+                ? 'bg-[#0A1226]/95 border-sky-400/35 focus-within:border-sky-300/75 shadow-[0_12px_32px_rgba(2,10,32,0.55)]'
+                : 'bg-[#171820] border-white/[0.12] focus-within:border-rose-400/60 pl-4'
+            }`}
+          >
+            {isYours && (
+              <button
+                type="button"
+                onClick={onOpenSuiteMenu}
+                aria-label="Suite gear settings"
+                title="Suite Preferences"
+                className="min-w-[38px] min-h-[38px] mr-1 rounded-full bg-[#0F1C3D] border border-sky-400/35 flex items-center justify-center text-sky-400 hover:text-sky-300 hover:border-sky-300/60 transition shrink-0"
+              >
+                <Cog className="w-4 h-4" />
+              </button>
+            )}
+            <textarea
+              ref={textareaRef}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  submitDraft();
+                }
+              }}
+              rows={1}
+              placeholder={
+                isListening
+                  ? 'Listening... speak now'
+                  : isYours
+                    ? `Message ${primaryCharName || 'her'} privately...`
+                    : 'Type your response or action...'
+              }
+              className="flex-1 bg-transparent text-[15px] text-white placeholder:text-zinc-500 resize-none max-h-24 py-2 px-1 focus:outline-none"
+            />
+            {enableAiSuggestions && (
+              <button
+                type="button"
+                onClick={onToggleSuggestions}
+                aria-label="AI suggested replies"
+                title="AI suggested replies"
+                className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center transition ${
+                  suggestionsOpen
+                    ? isYours
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'bg-rose-500/20 text-rose-400'
+                    : isYours
+                      ? 'text-sky-300/75 hover:text-sky-200 hover:bg-sky-400/10'
+                      : 'text-zinc-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <Lightbulb className="w-5 h-5" />
+              </button>
+            )}
+          </div>
+
+          {hasDraft || !enableVoiceInput ? (
+            <button
+              type="submit"
+              disabled={sending || !hasDraft}
+              aria-label="Send message"
+              className={`min-w-[48px] min-h-[48px] rounded-full disabled:opacity-40 flex items-center justify-center text-white shadow-lg transition shrink-0 ${
+                isYours
+                  ? 'bg-gradient-to-br from-[#1D4ED8] to-[#0284C7] hover:brightness-110 shadow-sky-500/25'
+                  : 'bg-[#BE123C] hover:bg-[#9F1239] shadow-rose-500/25'
+              }`}
+            >
+              <Send className="w-5 h-5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onToggleMic}
+              aria-label={isListening ? 'Stop voice input' : 'Voice input'}
+              title={isListening ? 'Stop voice input' : 'Speak message'}
+              className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center transition shrink-0 border ${
+                isListening
+                  ? isYours
+                    ? 'bg-[#1D4ED8] border-sky-300 text-white animate-pulse'
+                    : 'bg-[#BE123C] border-rose-400 text-white animate-pulse'
+                  : isYours
+                    ? 'bg-[#0C1732] border-sky-400/35 text-sky-300 hover:text-white hover:bg-[#132248]'
+                    : 'bg-[#1A1B23] border-white/10 text-zinc-300 hover:text-white hover:bg-[#25262E]'
+              }`}
+            >
+              {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+            </button>
+          )}
+        </form>
+      );
+    }
+  )
 );
 
 export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
@@ -813,7 +1109,6 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     !existingProgress ? story.initialChoices[preferredLanguage] || story.initialChoices.hinglish : []
   );
 
-  const [input, setInput] = useState('');
   const [loadingInit, setLoadingInit] = useState(true);
   const [sending, setSending] = useState(false);
   const [streamingBeats, setStreamingBeats] = useState<StoryBeat[]>([]);
@@ -920,9 +1215,14 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const carouselRafRef = useRef<number | null>(null);
+  const streamScrollRafRef = useRef<number | null>(null);
+  const scrollBtnRafRef = useRef<number | null>(null);
+  const copiedToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerRef = useRef<ChatComposerHandle | null>(null);
+  const messagesRef = useRef<ChatTurnMessage[]>(messages);
+  messagesRef.current = messages;
 
   const scrollToSlide = (idx: number, smooth = true) => {
     const track = carouselRef.current;
@@ -964,6 +1264,16 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       mountedRef.current = false;
       streamAbortRef.current?.abort();
       suggestionsAbortRef.current?.abort();
+      recognitionRef.current?.stop();
+      if (streamScrollRafRef.current !== null) {
+        cancelAnimationFrame(streamScrollRafRef.current);
+      }
+      if (scrollBtnRafRef.current !== null) {
+        cancelAnimationFrame(scrollBtnRafRef.current);
+      }
+      if (copiedToastTimerRef.current) {
+        clearTimeout(copiedToastTimerRef.current);
+      }
     };
   }, []);
 
@@ -992,12 +1302,16 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
   };
 
   const scrollDuringStreaming = () => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distanceFromBottom < 260) {
-      el.scrollTop = el.scrollHeight;
-    }
+    if (streamScrollRafRef.current !== null) return;
+    streamScrollRafRef.current = requestAnimationFrame(() => {
+      streamScrollRafRef.current = null;
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (distanceFromBottom < 260) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
   };
 
   // Keep latest message visible (never clipped under error banners, Play Guide, or reply panels)
@@ -1017,14 +1331,16 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
   // Sync Turn-0 opening beats & starter choices cleanly if language is switched before user replies
   useEffect(() => {
     if (loadingInit) return;
-    setMessages((prev) => {
-      if (prev.length === 1 && prev[0].sequence === 0 && prev[0].role === 'story') {
-        const localizedBeats = story.openingBeats[preferredLanguage] || story.openingBeats.hinglish;
-        setActiveChoices(story.initialChoices[preferredLanguage] || story.initialChoices.hinglish);
-        return [{ ...prev[0], beats: localizedBeats }];
-      }
-      return prev;
-    });
+    const current = messagesRef.current;
+    if (current.length === 1 && current[0].sequence === 0 && current[0].role === 'story') {
+      const localizedBeats = story.openingBeats[preferredLanguage] || story.openingBeats.hinglish;
+      setMessages((prev) =>
+        prev.length === 1 && prev[0].sequence === 0 && prev[0].role === 'story'
+          ? [{ ...prev[0], beats: localizedBeats }]
+          : prev
+      );
+      setActiveChoices(story.initialChoices[preferredLanguage] || story.initialChoices.hinglish);
+    }
   }, [preferredLanguage, loadingInit, story]);
 
   useEffect(() => {
@@ -1252,19 +1568,17 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     };
   }, [story.id, user.uid]);
 
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
-  }, [input]);
-
-  const handleScroll = () => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setShowScrollBottom(distanceFromBottom > 180);
-  };
+  const handleScroll = useCallback(() => {
+    if (scrollBtnRafRef.current !== null) return;
+    scrollBtnRafRef.current = requestAnimationFrame(() => {
+      scrollBtnRafRef.current = null;
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const nextShow = distanceFromBottom > 180;
+      setShowScrollBottom((prev) => (prev === nextShow ? prev : nextShow));
+    });
+  }, []);
 
   const characterPortraitMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -1710,6 +2024,33 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     isYoursCompanion: isYours,
   });
 
+  const collectRecentBeatTexts = (msgs: ChatTurnMessage[], extra: string[] = []): string[] => {
+    const collected: string[] = [];
+    const seen = new Set<string>();
+    for (const txt of extra) {
+      const cleaned = (txt || '').trim().slice(0, 300);
+      if (cleaned && !seen.has(cleaned)) {
+        seen.add(cleaned);
+        collected.push(cleaned);
+      }
+    }
+    const recentStoryMsgs = msgs
+      .filter((m) => m.role === 'story' && !isPlaceholderStoryMessage(m))
+      .slice(-50);
+    for (let i = recentStoryMsgs.length - 1; i >= 0 && collected.length < 100; i -= 1) {
+      const msg = recentStoryMsgs[i];
+      for (const b of msg.beats || []) {
+        const cleaned = (b?.text || '').trim().slice(0, 300);
+        if (cleaned && !seen.has(cleaned)) {
+          seen.add(cleaned);
+          collected.push(cleaned);
+          if (collected.length >= 100) break;
+        }
+      }
+    }
+    return collected;
+  };
+
   const completePendingReplyForSavedUser = async (params: {
     textToSend: string;
     isChoiceSelection: boolean;
@@ -1886,6 +2227,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     };
 
     try {
+      const recentExcludeTexts = collectRecentBeatTexts(priorMessages);
       const idToken = await getFreshIdToken(user);
       const data = await requestStoryTurnStream(
         idToken,
@@ -1908,6 +2250,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           memories: memories.slice(-10).map((m) => ({ summary: m.summary, importance: m.importance })),
           relationshipMeters: meters,
           userMessage: textToSend,
+          excludeTexts: recentExcludeTexts,
         },
         (liveBeats) => {
           setStreamingBeats(liveBeats);
@@ -1941,14 +2284,16 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             meters,
             choicesMade: updatedChoicesMade,
             storySummary,
+            memories: memories.slice(-10).map((m) => ({ summary: m.summary, importance: m.importance })),
             recentMessages: priorMessages
               .filter((m) => !isPlaceholderStoryMessage(m))
-              .slice(-10)
+              .slice(-24)
               .map((m) => ({
                 role: m.role,
                 userText: m.userText,
                 beats: m.beats,
               })),
+            excludeTexts: collectRecentBeatTexts(priorMessages),
           });
           commitStoryTurnResult(localFallback, !navigator.onLine);
         } else {
@@ -1980,12 +2325,10 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
   };
 
   const handleSend = async (overrideText?: string, isChoiceSelection = false) => {
-    const textToSend = (overrideText ?? input).trim();
+    const textToSend = (overrideText ?? composerRef.current?.getDraft() ?? '').trim();
     if (!textToSend || inFlightRef.current || loadingInit) return;
 
-    if (!overrideText || input.trim() === textToSend) {
-      setInput('');
-    }
+    composerRef.current?.clearIfMatches(textToSend);
 
     const baseMessages = [...messages];
     const baseMaxSeq = baseMessages.reduce((acc, m) => Math.max(acc, m.sequence || 0), maxSequenceRef.current);
@@ -2212,6 +2555,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     };
 
     try {
+      const recentExcludeTexts = collectRecentBeatTexts(baseMessages);
       const idToken = await getFreshIdToken(user);
       const data = await requestStoryTurnStream(
         idToken,
@@ -2234,6 +2578,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             })),
           memories: memories.slice(-10).map((m) => ({ summary: m.summary, importance: m.importance })),
           relationshipMeters: meters,
+          excludeTexts: recentExcludeTexts,
         },
         (liveBeats) => {
           setStreamingBeats(liveBeats);
@@ -2266,14 +2611,16 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             meters,
             choicesMade,
             storySummary,
+            memories: memories.slice(-10).map((m) => ({ summary: m.summary, importance: m.importance })),
             recentMessages: baseMessages
               .filter((m) => !isPlaceholderStoryMessage(m))
-              .slice(-10)
+              .slice(-24)
               .map((m) => ({
                 role: m.role,
                 userText: m.userText,
                 beats: m.beats,
               })),
+            excludeTexts: collectRecentBeatTexts(baseMessages),
           });
           commitContinueResult(localFallback, !navigator.onLine);
         } else {
@@ -2495,7 +2842,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           memories: memories.slice(-10).map((m) => ({ summary: m.summary, importance: m.importance })),
           relationshipMeters: baseMeters,
           userMessage: prevUserMsg || undefined,
-          excludeTexts: rejectedTexts,
+          excludeTexts: collectRecentBeatTexts(priorMessages, rejectedTexts),
         },
         (liveBeats) => {
           setStreamingBeats(liveBeats);
@@ -2529,15 +2876,16 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             meters: baseMeters,
             choicesMade,
             storySummary: priorSummary,
+            memories: memories.slice(-10).map((m) => ({ summary: m.summary, importance: m.importance })),
             recentMessages: priorMessages
               .filter((m) => !isPlaceholderStoryMessage(m))
-              .slice(-10)
+              .slice(-24)
               .map((m) => ({
                 role: m.role,
                 userText: m.userText,
                 beats: m.beats,
               })),
-            excludeTexts: rejectedTexts,
+            excludeTexts: collectRecentBeatTexts(priorMessages, rejectedTexts),
           });
           commitRegenerateResult(localFallback, !navigator.onLine);
         } else {
@@ -2689,7 +3037,10 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       if (navigator.clipboard && formatted) {
         await navigator.clipboard.writeText(formatted);
         setCopiedToast(true);
-        setTimeout(() => setCopiedToast(false), 1800);
+        if (copiedToastTimerRef.current) clearTimeout(copiedToastTimerRef.current);
+        copiedToastTimerRef.current = setTimeout(() => {
+          if (mountedRef.current) setCopiedToast(false);
+        }, 1800);
       }
     } catch {
       // ignore clipboard restrictions
@@ -2791,9 +3142,8 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
 
   const handleSelectSuggestion = (text: string) => {
     // Strictly insert into composer for editing; user must manually press Send
-    setInput(text);
+    composerRef.current?.setDraft(text, true);
     setSuggestionsOpen(false);
-    setTimeout(() => inputRef.current?.focus(), 40);
   };
 
   const handleToggleMic = async () => {
@@ -2834,7 +3184,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       recognition.lang = preferredLanguage === 'english' ? 'en-IN' : 'hi-IN';
       recognition.interimResults = true;
       recognition.continuous = false;
-      const baseInput = input.trim();
+      const baseInput = (composerRef.current?.getDraft() || '').trim();
 
       recognition.onresult = (event) => {
         let transcript = '';
@@ -2842,7 +3192,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           transcript += event.results[i][0].transcript;
         }
         const merged = baseInput ? `${baseInput} ${transcript.trim()}` : transcript.trim();
-        setInput(merged);
+        composerRef.current?.setDraft(merged);
       };
 
       recognition.onerror = (event) => {
@@ -2918,6 +3268,55 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     }
   };
 
+  const continueSceneFnRef = useRef(handleContinueScene);
+  continueSceneFnRef.current = handleContinueScene;
+  const regenerateLatestFnRef = useRef(handleRegenerateLatest);
+  regenerateLatestFnRef.current = handleRegenerateLatest;
+  const undoLastTurnFnRef = useRef(handleUndoLastTurn);
+  undoLastTurnFnRef.current = handleUndoLastTurn;
+  const copyLatestFnRef = useRef(handleCopyLatest);
+  copyLatestFnRef.current = handleCopyLatest;
+  const openSpeakerPortraitFnRef = useRef(openSpeakerPortrait);
+  openSpeakerPortraitFnRef.current = openSpeakerPortrait;
+  const sendFnRef = useRef(handleSend);
+  sendFnRef.current = handleSend;
+  const lightbulbFnRef = useRef(handleLightbulbClick);
+  lightbulbFnRef.current = handleLightbulbClick;
+  const toggleMicFnRef = useRef(handleToggleMic);
+  toggleMicFnRef.current = handleToggleMic;
+
+  const handleToggleMsgMenuStable = useCallback(() => setMsgMenuOpen((prev) => !prev), []);
+  const handleCloseMsgMenuStable = useCallback(() => setMsgMenuOpen(false), []);
+  const handleContinueSceneStable = useCallback(() => {
+    void continueSceneFnRef.current();
+  }, []);
+  const handleRegenerateLatestStable = useCallback(() => {
+    void regenerateLatestFnRef.current();
+  }, []);
+  const handleUndoLastTurnStable = useCallback(() => {
+    void undoLastTurnFnRef.current();
+  }, []);
+  const handleCopyLatestStable = useCallback((msg: ChatTurnMessage) => {
+    void copyLatestFnRef.current(msg);
+  }, []);
+  const handleTogglePlayGuideStable = useCallback(() => {
+    setPlayGuideVisible((p) => !p);
+    setMsgMenuOpen(false);
+  }, []);
+  const handleInspectSpeakerStable = useCallback((name: string) => {
+    openSpeakerPortraitFnRef.current(name);
+  }, []);
+  const handleSendStable = useCallback((text: string, isChoiceSelection = false) => {
+    void sendFnRef.current(text, isChoiceSelection);
+  }, []);
+  const handleToggleSuggestionsStable = useCallback(() => {
+    void lightbulbFnRef.current();
+  }, []);
+  const handleToggleMicStable = useCallback(() => {
+    void toggleMicFnRef.current();
+  }, []);
+  const handleToggleMenuStable = useCallback(() => setMenuOpen((p) => !p), []);
+
   return (
     <div
       className={`h-dvh text-white flex flex-col overflow-hidden relative ${
@@ -2933,7 +3332,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
 
       {/* Top Header */}
       <header
-        className={`sticky top-0 z-30 px-3 pt-2.5 pb-2.5 pt-safe backdrop-blur-xl border-b ${
+        className={`sticky top-0 z-30 px-3 pt-2.5 pb-2.5 pt-safe backdrop-blur-md border-b ${
           isYours
             ? 'bg-[#050812]/90 border-sky-300/15'
             : 'bg-[#0B0C12]/90 border-white/[0.08]'
@@ -3333,17 +3732,14 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
               msgMenuOpen={msgMenuOpen}
               playGuideVisible={playGuideVisible}
               copiedToast={copiedToast}
-              onToggleMsgMenu={() => setMsgMenuOpen((prev) => !prev)}
-              onCloseMsgMenu={() => setMsgMenuOpen(false)}
-              onContinueScene={() => void handleContinueScene()}
-              onRegenerateLatest={() => void handleRegenerateLatest()}
-              onUndoLastTurn={() => void handleUndoLastTurn()}
-              onCopyLatest={(m) => void handleCopyLatest(m)}
-              onTogglePlayGuide={() => {
-                setPlayGuideVisible((p) => !p);
-                setMsgMenuOpen(false);
-              }}
-              onInspectSpeaker={openSpeakerPortrait}
+              onToggleMsgMenu={handleToggleMsgMenuStable}
+              onCloseMsgMenu={handleCloseMsgMenuStable}
+              onContinueScene={handleContinueSceneStable}
+              onRegenerateLatest={handleRegenerateLatestStable}
+              onUndoLastTurn={handleUndoLastTurnStable}
+              onCopyLatest={handleCopyLatestStable}
+              onTogglePlayGuide={handleTogglePlayGuideStable}
+              onInspectSpeaker={handleInspectSpeakerStable}
             />
           )}
 
@@ -3830,105 +4226,21 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           )}
 
           {/* Message Composer Row */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSend();
-            }}
-            className="flex items-end gap-2"
-          >
-            <div
-              className={`flex-1 flex items-end rounded-full pl-2.5 pr-1.5 py-1.5 shadow-lg transition-colors border ${
-                isYours
-                  ? 'bg-[#0A1226]/95 border-sky-400/35 focus-within:border-sky-300/75 shadow-[0_12px_32px_rgba(2,10,32,0.55)]'
-                  : 'bg-[#171820] border-white/[0.12] focus-within:border-rose-400/60 pl-4'
-              }`}
-            >
-              {isYours && (
-                <button
-                  type="button"
-                  onClick={() => setMenuOpen((p) => !p)}
-                  aria-label="Suite gear settings"
-                  title="Suite Preferences"
-                  className="min-w-[38px] min-h-[38px] mr-1 rounded-full bg-[#0F1C3D] border border-sky-400/35 flex items-center justify-center text-sky-400 hover:text-sky-300 hover:border-sky-300/60 transition shrink-0"
-                >
-                  <Cog className="w-4 h-4" />
-                </button>
-              )}
-              <textarea
-                ref={inputRef}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSend();
-                  }
-                }}
-                rows={1}
-                placeholder={
-                  isListening
-                    ? 'Listening... speak now'
-                    : isYours
-                      ? `Message ${primaryChar?.name || 'her'} privately...`
-                      : 'Type your response or action...'
-                }
-                className="flex-1 bg-transparent text-[15px] text-white placeholder:text-zinc-500 resize-none max-h-24 py-2 px-1 focus:outline-none"
-              />
-              {enableAiSuggestions && (
-                <button
-                  type="button"
-                  onClick={handleLightbulbClick}
-                  aria-label="AI suggested replies"
-                  title="AI suggested replies"
-                  className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center transition ${
-                    suggestionsOpen
-                      ? isYours
-                        ? 'bg-sky-500/20 text-sky-300'
-                        : 'bg-rose-500/20 text-rose-400'
-                      : isYours
-                        ? 'text-sky-300/75 hover:text-sky-200 hover:bg-sky-400/10'
-                        : 'text-zinc-400 hover:text-white hover:bg-white/5'
-                  }`}
-                >
-                  <Lightbulb className="w-5 h-5" />
-                </button>
-              )}
-            </div>
-
-            {input.trim().length > 0 || !enableVoiceInput ? (
-              <button
-                type="submit"
-                disabled={sending || input.trim().length === 0}
-                aria-label="Send message"
-                className={`min-w-[48px] min-h-[48px] rounded-full disabled:opacity-40 flex items-center justify-center text-white shadow-lg transition shrink-0 ${
-                  isYours
-                    ? 'bg-gradient-to-br from-[#1D4ED8] to-[#0284C7] hover:brightness-110 shadow-sky-500/25'
-                    : 'bg-[#BE123C] hover:bg-[#9F1239] shadow-rose-500/25'
-                }`}
-              >
-                <Send className="w-5 h-5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleToggleMic}
-                aria-label={isListening ? 'Stop voice input' : 'Voice input'}
-                title={isListening ? 'Stop voice input' : 'Speak message'}
-                className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center transition shrink-0 border ${
-                  isListening
-                    ? isYours
-                      ? 'bg-[#1D4ED8] border-sky-300 text-white animate-pulse'
-                      : 'bg-[#BE123C] border-rose-400 text-white animate-pulse'
-                    : isYours
-                      ? 'bg-[#0C1732] border-sky-400/35 text-sky-300 hover:text-white hover:bg-[#132248]'
-                      : 'bg-[#1A1B23] border-white/10 text-zinc-300 hover:text-white hover:bg-[#25262E]'
-                }`}
-              >
-                {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-              </button>
-            )}
-          </form>
+          <ChatComposerBar
+            ref={composerRef}
+            isYours={isYours}
+            primaryCharName={primaryChar?.name}
+            sending={sending}
+            loadingInit={loadingInit}
+            isListening={isListening}
+            enableAiSuggestions={enableAiSuggestions}
+            enableVoiceInput={enableVoiceInput}
+            suggestionsOpen={suggestionsOpen}
+            onSendMessage={handleSendStable}
+            onToggleSuggestions={handleToggleSuggestionsStable}
+            onToggleMic={handleToggleMicStable}
+            onOpenSuiteMenu={handleToggleMenuStable}
+          />
         </div>
       </div>
 

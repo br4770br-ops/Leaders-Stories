@@ -338,7 +338,13 @@ test('6. All AI providers fail -> Story Fallback Mode continues honestly with re
       throw new Error('429 rate limit exceeded');
     },
   });
-  const orchestrator = new AiOrchestrator({ adapters: { gemini, groq } });
+  const orchestrator = new AiOrchestrator({
+    adapters: {
+      gemini,
+      groq,
+      cloudflare: makeFakeAdapter('cloudflare', { configured: false }),
+    },
+  });
 
   const streamedBeats: string[] = [];
   const result = await orchestrator.executeStoryTurn({
@@ -847,6 +853,347 @@ test('17. Orchestrator regenerate fallback forwards excludeTexts so rejected rep
   const origDialogue = first.beats.find((b) => b.type === 'dialogue')?.text || '';
   assert.notEqual(regenDialogue, origDialogue);
 });
+
+test('18. 35+ consecutive post-quota turns across Hinglish, English, and Hindi produce zero repeated chats even with identical inputs and small recentMessages', async () => {
+  const exhaustedOrchestrator = new AiOrchestrator({
+    adapters: {
+      gemini: makeFakeAdapter('gemini', {
+        handler: async () => {
+          throw new Error('429 RESOURCE_EXHAUSTED GenerateRequestsPerDay');
+        },
+      }),
+      groq: makeFakeAdapter('groq', { configured: false }),
+      cloudflare: makeFakeAdapter('cloudflare', { configured: false }),
+    },
+  });
+
+  const repeatedInputs = ['Chlo', 'Haan', 'Ok', 'Kya hua?', 'Chlo', 'Batao', 'Theek hai'];
+  const languages: ('hinglish' | 'english' | 'hindi')[] = ['hinglish', 'english', 'hindi'];
+
+  for (const lang of languages) {
+    const history: NonNullable<StoryTurnBody['recentMessages']> = [];
+    const excludeTexts: string[] = [];
+    const seenNarrations = new Set<string>();
+    const seenDialogues = new Set<string>();
+
+    for (let turn = 0; turn < 35; turn += 1) {
+      const userText = repeatedInputs[turn % repeatedInputs.length];
+      history.push({ role: 'user', userText });
+
+      const res = await exhaustedOrchestrator.executeStoryTurn({
+        uid: `user_unlimited_${lang}`,
+        skipRateLimit: true,
+        body: makeSampleBody({
+          requestId: `req_unlim_${lang}_${turn}`,
+          language: lang,
+          userMessage: userText,
+          sceneIndex: turn,
+          recentMessages: history.slice(-6), // Simulates lean LLM window sent by client
+          excludeTexts: excludeTexts.slice(-36),
+        }),
+        abortSignal: new AbortController().signal,
+      });
+
+      const narration = res.beats.find((b) => b.type === 'narration')?.text || '';
+      const dialogue = res.beats.find((b) => b.type === 'dialogue')?.text || '';
+
+      assert.ok(narration.length > 10);
+      assert.ok(dialogue.length > 10);
+      assert.ok(!dialogue.includes('"'), `Unexpected double quote in ${lang} turn ${turn}: ${dialogue}`);
+      assert.equal(seenNarrations.has(narration), false, `Repeated narration in ${lang} turn ${turn}: ${narration}`);
+      assert.equal(seenDialogues.has(dialogue), false, `Repeated dialogue in ${lang} turn ${turn}: ${dialogue}`);
+
+      seenNarrations.add(narration);
+      seenDialogues.add(dialogue);
+      history.push({ role: 'story', beats: res.beats });
+      excludeTexts.push(narration, dialogue);
+    }
+  }
+});
+
+test('19. Post-quota continuity responds to daily routine, emotional comfort, and memories hooks', () => {
+  const story = makeSampleBody().story!;
+  const foodTurn = generateFallbackStoryTurn({
+    story,
+    language: 'hinglish',
+    currentScene: 'College Canteen',
+    sceneIndex: 3,
+    userMessage: 'Tumne khana khaya kya abhi tak?',
+    memories: [{ summary: 'Isha skipped lunch while finishing seminar slides', importance: 8 }],
+  });
+  assert.equal(foodTurn.fallbackCategory, 'interaction');
+  assert.match((foodTurn.beats[1]?.text || '').toLowerCase(), /(khana|khaya|aaram|waqt|canteen)/);
+
+  const sadTurn = generateFallbackStoryTurn({
+    story,
+    language: 'english',
+    currentScene: 'Campus Terrace',
+    sceneIndex: 4,
+    userMessage: 'I am feeling really sad and stressed today.',
+  });
+  assert.equal(sadTurn.fallbackCategory, 'emotional');
+  assert.match((sadTurn.beats[1]?.text || '').toLowerCase(), /(silently|weighing|breath|wrong|talk)/);
+});
+
+test('20. Standby 3rd provider takes over automatically when Primary & Secondary fail, and suggestions conserve Primary quota', async () => {
+  const gemini = makeFakeAdapter('gemini', {
+    handler: async () => {
+      throw new Error('429 RESOURCE_EXHAUSTED GenerateRequestsPerDay');
+    },
+    suggestionsHandler: async () => {
+      throw new Error('Should not hit gemini first when groq is healthy');
+    },
+  });
+  let groqSuggestionCalls = 0;
+  const groq = makeFakeAdapter('groq', {
+    handler: async () => {
+      throw new Error('429 rate limit exceeded');
+    },
+    suggestionsHandler: async () => {
+      groqSuggestionCalls += 1;
+      return ['Ask softly', 'Suggest coffee', 'Stay honest'];
+    },
+  });
+  const cloudflare = makeFakeAdapter('cloudflare');
+
+  // 1) Standby cloudflare rescues story turn when gemini + groq both fail
+  const orchestrator = new AiOrchestrator({
+    adapters: {
+      gemini,
+      groq,
+      cloudflare,
+    },
+  });
+  const turnResult = await orchestrator.executeStoryTurn({
+    uid: 'user_tertiary',
+    body: makeSampleBody({ requestId: 'req_tertiary_1' }),
+    config: { primaryProvider: 'gemini', secondaryProvider: 'groq', retryLimit: 0 },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(turnResult.responseSource, 'ai');
+  assert.equal(turnResult.providerUsed, 'cloudflare');
+
+  // 2) Suggestions prefer non-primary healthy provider (groq) so gemini daily quota is preserved
+  const healthyGemini = makeFakeAdapter('gemini');
+  const orchestrator2 = new AiOrchestrator({
+    adapters: {
+      gemini: healthyGemini,
+      groq,
+      cloudflare: makeFakeAdapter('cloudflare', { configured: false }),
+    },
+  });
+  const sugg = await orchestrator2.generateSuggestions({
+    uid: 'user_sugg_quota',
+    body: makeSampleBody(),
+    config: { primaryProvider: 'gemini', secondaryProvider: 'groq' },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(sugg.responseSource, 'ai');
+  assert.equal(sugg.providerUsed, 'groq');
+  assert.equal(groqSuggestionCalls, 1);
+  assert.equal(healthyGemini.calls, 0);
+});
+
+test('21. Multi-model free quota cascade switches gemini-3.1-flash-lite to gemini-4-hydrogen and skips Primary on suggestions', async () => {
+  let suggestionCallsOnGemini = 0;
+  const calledModels: string[] = [];
+  const multiModelGemini: AiProviderAdapter = {
+    id: 'gemini',
+    label: 'Google Gemini',
+    defaultModel: 'gemini-3.1-flash-lite',
+    supportedModels: ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'],
+    isConfigured: () => true,
+    async generateStoryTurnStream(req, callbacks) {
+      calledModels.push(req.model);
+      if (req.model === 'gemini-3.1-flash-lite') {
+        throw new Error('429 RESOURCE_EXHAUSTED GenerateRequestsPerDayPerProjectPerModel');
+      }
+      const turn: StoryTurnResult = {
+        beats: [
+          { type: 'narration', text: 'Isha looks up calmly in the quiet hallway.' },
+          { type: 'dialogue', speakerName: 'Isha Kapoor', text: `Live reply via ${req.model}` },
+        ],
+        newCharacters: [],
+        meterChanges: [],
+        newScene: 'Library Hallway',
+        newMemory: { shouldSave: false },
+        storyChoices: ['Reply calmly', 'Ask directly'],
+        endingTriggered: '',
+        responseSource: 'ai',
+        providerUsed: 'gemini',
+        modelUsed: req.model,
+      };
+      turn.beats.forEach((beat, index) => callbacks.onBeat({ index, beat }));
+      return turn;
+    },
+    async generateStoryTurn(req) {
+      calledModels.push(req.model);
+      if (req.model === 'gemini-3.1-flash-lite') {
+        throw new Error('429 RESOURCE_EXHAUSTED GenerateRequestsPerDayPerProjectPerModel');
+      }
+      return {
+        beats: [{ type: 'dialogue', speakerName: 'Isha Kapoor', text: `Reply via ${req.model}` }],
+        newCharacters: [],
+        meterChanges: [],
+        newScene: 'Library Hallway',
+        newMemory: { shouldSave: false },
+        storyChoices: [],
+        endingTriggered: '',
+        responseSource: 'ai',
+        providerUsed: 'gemini',
+        modelUsed: req.model,
+      };
+    },
+    async generateSuggestions() {
+      suggestionCallsOnGemini += 1;
+      return ['Should not burn Gemini quota'];
+    },
+  };
+
+  const orchestrator = new AiOrchestrator({
+    adapters: {
+      gemini: multiModelGemini,
+      groq: makeFakeAdapter('groq', { configured: false }),
+      cloudflare: makeFakeAdapter('cloudflare', { configured: false }),
+    },
+  });
+
+  // Turn 1: gemini-3.1-flash-lite exhausts daily per-model quota -> seamlessly cascades to gemini-4-hydrogen
+  const t1 = await orchestrator.executeStoryTurn({
+    uid: 'user_multimodel',
+    body: makeSampleBody({ requestId: 'req_mm_1' }),
+    config: { primaryModel: 'gemini-3.1-flash-lite' },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(t1.responseSource, 'ai');
+  assert.equal(t1.providerUsed, 'gemini');
+  assert.equal(t1.modelUsed, 'gemini-4-hydrogen');
+  assert.deepEqual(calledModels, ['gemini-3.1-flash-lite', 'gemini-4-hydrogen']);
+
+  // Turn 2: cooled down gemini-3.1-flash-lite is skipped automatically, straight to gemini-4-hydrogen
+  const t2 = await orchestrator.executeStoryTurn({
+    uid: 'user_multimodel',
+    body: makeSampleBody({ requestId: 'req_mm_2' }),
+    config: { primaryModel: 'gemini-3.1-flash-lite' },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(t2.modelUsed, 'gemini-4-hydrogen');
+  assert.deepEqual(calledModels, ['gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-4-hydrogen']);
+
+  // Suggestions never consume Gemini daily quota when no secondary/standby provider is configured
+  const sugg = await orchestrator.generateSuggestions({
+    uid: 'user_multimodel',
+    body: makeSampleBody(),
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(sugg.responseSource, 'fallback');
+  assert.equal(sugg.suggestions.length, 3);
+  assert.equal(suggestionCallsOnGemini, 0);
+});
+
+test('22. HTTP 404 model_not_found skips retries, cools down failing model without locking healthy alternates, and cascades cleanly', async () => {
+  const err404 = Object.assign(new Error('{"error":{"code":404,"message":"model_not_found"}}'), { status: 404 });
+  const classified404 = classifyProviderError('groq', err404);
+  assert.equal(classified404.category, 'model_not_found');
+  assert.equal(classified404.statusCode, 404);
+
+  const geminiModelsCalled: string[] = [];
+  let groqCalls = 0;
+
+  const geminiAdapter: AiProviderAdapter = {
+    id: 'gemini',
+    label: 'Google Gemini',
+    defaultModel: 'gemini-4-hydrogen',
+    supportedModels: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
+    isConfigured: () => true,
+    async generateStoryTurnStream(req, callbacks) {
+      geminiModelsCalled.push(req.model);
+      if (req.model === 'gemini-3.1-flash-lite') {
+        throw new ProviderExecutionError({
+          providerId: 'gemini',
+          category: 'server_error',
+          message: 'gemini server_error (503)',
+          statusCode: 503,
+        });
+      }
+      const res: StoryTurnResult = {
+        beats: [{ type: 'dialogue', speakerName: 'Isha Kapoor', text: `Healthy ${req.model}` }],
+        newCharacters: [],
+        meterChanges: [],
+        newScene: 'Library',
+        newMemory: { shouldSave: false },
+        storyChoices: ['Speak'],
+        endingTriggered: '',
+        responseSource: 'ai',
+        providerUsed: 'gemini',
+        modelUsed: req.model,
+      };
+      res.beats.forEach((beat, index) => callbacks.onBeat({ index, beat }));
+      return res;
+    },
+    async generateStoryTurn(req) {
+      return this.generateStoryTurnStream(req, { onBeat: () => {}, onPartial: () => {}, onReset: () => {} });
+    },
+    async generateSuggestions() {
+      return ['Say hi'];
+    },
+  };
+
+  const groq404 = makeFakeAdapter('groq', {
+    handler: async () => {
+      groqCalls += 1;
+      throw classified404;
+    },
+    suggestionsHandler: async () => {
+      groqCalls += 1;
+      throw classified404;
+    },
+  });
+  const cloudflare = makeFakeAdapter('cloudflare');
+
+  const orchestrator = new AiOrchestrator({
+    adapters: { gemini: geminiAdapter, groq: groq404, cloudflare },
+  });
+
+  // 1) Even if legacy config asks for gemini-3.1-flash-lite and it throws server_error, gemini-4-hydrogen stays unblocked
+  const t1 = await orchestrator.executeStoryTurn({
+    uid: 'u_404',
+    body: makeSampleBody({ requestId: 'req_404_1' }),
+    config: { primaryModel: 'gemini-3.1-flash-lite', retryLimit: 0 },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(t1.modelUsed, 'gemini-4-hydrogen');
+
+  // Next turn goes straight to gemini-4-hydrogen without touching failing gemini-3.1-flash-lite
+  const t2 = await orchestrator.executeStoryTurn({
+    uid: 'u_404',
+    body: makeSampleBody({ requestId: 'req_404_2' }),
+    config: { primaryModel: 'gemini-3.1-flash-lite', retryLimit: 0 },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(t2.modelUsed, 'gemini-4-hydrogen');
+  assert.deepEqual(geminiModelsCalled, ['gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-4-hydrogen']);
+
+  // 2) Groq returning HTTP 404 is NOT retried and cools down without spamming subsequent suggestion calls
+  const s1 = await orchestrator.generateSuggestions({
+    uid: 'u_404',
+    body: makeSampleBody(),
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(s1.providerUsed, 'cloudflare');
+  assert.equal(groqCalls, 1);
+
+  const s2 = await orchestrator.generateSuggestions({
+    uid: 'u_404',
+    body: makeSampleBody(),
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(s2.providerUsed, 'cloudflare');
+  assert.equal(groqCalls, 1);
+});
+
+
+
 
 
 

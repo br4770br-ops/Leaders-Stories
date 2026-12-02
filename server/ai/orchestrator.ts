@@ -106,6 +106,7 @@ export class AiOrchestrator {
   private readonly adapters: Record<AiProviderId, AiProviderAdapter>;
   private readonly now: () => number;
   private readonly healthMap = new Map<AiProviderId, ProviderRuntimeHealth>();
+  private readonly modelCooldownMap = new Map<string, number>();
   private readonly inFlightMap = new Map<string, Promise<StoryTurnResult>>();
   private readonly completedMap = new Map<string, CompletedDedupEntry>();
   private readonly userRateMap = new Map<string, number[]>();
@@ -129,7 +130,7 @@ export class AiOrchestrator {
     };
     this.now = options?.now || (() => Date.now());
     this.rateLimitWindowMs = options?.rateLimitWindowMs ?? 60_000;
-    this.rateLimitMaxRequests = options?.rateLimitMaxRequests ?? 22;
+    this.rateLimitMaxRequests = options?.rateLimitMaxRequests ?? 45;
     this.dedupTtlMs = options?.dedupTtlMs ?? 5 * 60_000;
   }
 
@@ -142,38 +143,95 @@ export class AiOrchestrator {
     return entry;
   }
 
+  private getModelKey(id: AiProviderId, model: string): string {
+    return `${id}:${model}`;
+  }
+
+  private isModelCoolingDown(id: AiProviderId, model: string): boolean {
+    const until = this.modelCooldownMap.get(this.getModelKey(id, model)) || 0;
+    return this.now() < until;
+  }
+
   private isCoolingDown(id: AiProviderId): boolean {
     return this.now() < this.getHealth(id).cooldownUntil;
   }
 
-  private recordSuccess(id: AiProviderId): void {
+  private recordSuccess(id: AiProviderId, model?: string): void {
     const h = this.getHealth(id);
     h.cooldownUntil = 0;
     h.consecutiveFailures = 0;
     h.lastSuccessAt = this.now();
     h.lastFailureCategory = undefined;
+    if (model) {
+      this.modelCooldownMap.delete(this.getModelKey(id, model));
+    }
   }
 
-  private recordFailure(id: AiProviderId, err: ProviderExecutionError, config: RuntimeAiConfig): void {
+  private getCandidateModels(adapter: AiProviderAdapter, preferredModel: string): string[] {
+    const supported = Array.isArray(adapter.supportedModels) ? [...adapter.supportedModels] : [];
+    const trimmedPreferred = (preferredModel || '').trim();
+    if (supported.length <= 1) {
+      return [trimmedPreferred || adapter.defaultModel];
+    }
+    const primaryChoice = trimmedPreferred && supported.includes(trimmedPreferred)
+      ? trimmedPreferred
+      : adapter.defaultModel;
+    return Array.from(new Set([primaryChoice, ...supported]));
+  }
+
+  private recordFailure(
+    id: AiProviderId,
+    err: ProviderExecutionError,
+    config: RuntimeAiConfig,
+    model?: string
+  ): void {
     const h = this.getHealth(id);
     const now = this.now();
     h.consecutiveFailures += 1;
     h.lastFailureAt = now;
     h.lastFailureCategory = err.category;
 
+    let failUntil = 0;
     if (err.category === 'auth_error' || err.category === 'config_missing') {
-      h.cooldownUntil = Math.max(h.cooldownUntil, now + Math.max(config.cooldownMs, 15 * 60_000));
+      failUntil = now + Math.max(config.cooldownMs, 15 * 60_000);
+      h.cooldownUntil = Math.max(h.cooldownUntil, failUntil);
+      return;
+    }
+
+    if (err.category === 'model_not_found') {
+      failUntil = now + Math.max(config.cooldownMs, 15 * 60_000);
     } else if (err.category === 'quota_exhausted') {
-      h.cooldownUntil = Math.max(h.cooldownUntil, now + Math.max(config.cooldownMs, err.retryAfterMs));
+      failUntil = now + Math.max(config.cooldownMs, err.retryAfterMs);
     } else if (err.category === 'rate_limited') {
       const waitMs = Math.min(65_000, Math.max(err.retryAfterMs || 18_000, 5_000));
-      h.cooldownUntil = Math.max(h.cooldownUntil, now + waitMs);
+      failUntil = now + waitMs;
     } else if (err.category === 'timeout' || err.category === 'server_error' || err.category === 'network_error') {
-      if (h.consecutiveFailures >= 2) {
-        h.cooldownUntil = Math.max(h.cooldownUntil, now + 15_000);
-      } else {
-        h.cooldownUntil = Math.max(h.cooldownUntil, now + 3_000);
-      }
+      failUntil = h.consecutiveFailures >= 2 ? now + Math.max(30_000, config.cooldownMs) : now + 15_000;
+    }
+
+    if (model && failUntil > 0) {
+      const key = this.getModelKey(id, model);
+      this.modelCooldownMap.set(key, Math.max(this.modelCooldownMap.get(key) || 0, failUntil));
+    }
+
+    // Account-wide Cloudflare Neurons quota or single-model adapters enter provider cooldown immediately.
+    // Multi-model providers (Gemini, Groq) keep provider active if another free model on the key is healthy.
+    const adapter = this.adapters[id];
+    const isPerModelQuotaProvider = id === 'gemini' || id === 'groq';
+    const candidateModels = adapter ? this.getCandidateModels(adapter, model || adapter.defaultModel) : [];
+    const hasHealthyAlternateModel =
+      isPerModelQuotaProvider &&
+      (err.category === 'quota_exhausted' ||
+        err.category === 'rate_limited' ||
+        err.category === 'model_not_found' ||
+        err.category === 'server_error' ||
+        err.category === 'timeout') &&
+      candidateModels.some(
+        (m) => m !== model && now >= (this.modelCooldownMap.get(this.getModelKey(id, m)) || 0)
+      );
+
+    if (!hasHealthyAlternateModel && failUntil > 0) {
+      h.cooldownUntil = Math.max(h.cooldownUntil, failUntil);
     }
   }
 
@@ -194,31 +252,46 @@ export class AiOrchestrator {
 
   private buildExecutionPlan(config: RuntimeAiConfig): { id: AiProviderId; model: string }[] {
     const plan: { id: AiProviderId; model: string }[] = [];
-    const seen = new Set<AiProviderId>();
+    const seenTargets = new Set<string>();
+    const seenProviders = new Set<AiProviderId>();
+
+    const addProviderTargets = (id: AiProviderId, preferredModel: string) => {
+      const adapter = this.adapters[id];
+      if (!adapter?.isConfigured() || this.isCoolingDown(id)) return;
+      seenProviders.add(id);
+      for (const model of this.getCandidateModels(adapter, preferredModel)) {
+        if (this.isModelCoolingDown(id, model)) continue;
+        const targetKey = this.getModelKey(id, model);
+        if (seenTargets.has(targetKey)) continue;
+        plan.push({ id, model });
+        seenTargets.add(targetKey);
+      }
+    };
 
     if (config.primaryEnabled) {
-      const primaryAdapter = this.adapters[config.primaryProvider];
-      if (primaryAdapter?.isConfigured() && !this.isCoolingDown(config.primaryProvider)) {
-        plan.push({
-          id: config.primaryProvider,
-          model: config.primaryModel || primaryAdapter.defaultModel,
-        });
-        seen.add(config.primaryProvider);
-      }
+      addProviderTargets(
+        config.primaryProvider,
+        config.primaryModel || this.adapters[config.primaryProvider]?.defaultModel || ''
+      );
     }
 
     if (
       config.secondaryEnabled &&
       config.secondaryProvider !== 'none' &&
-      !seen.has(config.secondaryProvider)
+      !seenProviders.has(config.secondaryProvider)
     ) {
-      const secondaryAdapter = this.adapters[config.secondaryProvider];
-      if (secondaryAdapter?.isConfigured() && !this.isCoolingDown(config.secondaryProvider)) {
-        plan.push({
-          id: config.secondaryProvider,
-          model: config.secondaryModel || secondaryAdapter.defaultModel,
-        });
-        seen.add(config.secondaryProvider);
+      addProviderTargets(
+        config.secondaryProvider,
+        config.secondaryModel || this.adapters[config.secondaryProvider]?.defaultModel || ''
+      );
+    }
+
+    // Automatically chain any other configured & healthy standby free-tier providers before falling back
+    if (config.secondaryEnabled) {
+      const allIds: AiProviderId[] = ['gemini', 'groq', 'cloudflare'];
+      for (const id of allIds) {
+        if (seenProviders.has(id)) continue;
+        addProviderTargets(id, this.adapters[id]?.defaultModel || '');
       }
     }
 
@@ -239,9 +312,13 @@ export class AiOrchestrator {
       meters: body?.relationshipMeters || [],
       choicesMade: body?.choicesMade || [],
       storySummary: sanitizeText(body?.storySummary, 480),
+      memories: Array.isArray(body?.memories) ? body.memories.slice(0, 10) : [],
       recentMessages: Array.isArray(body?.recentMessages) ? body.recentMessages : [],
       excludeTexts: Array.isArray(body?.excludeTexts)
-        ? body.excludeTexts.filter((t): t is string => typeof t === 'string').slice(0, 8)
+        ? body.excludeTexts
+            .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+            .map((t) => t.trim().slice(0, 300))
+            .slice(0, 100)
         : [],
     });
 
@@ -393,7 +470,7 @@ export class AiOrchestrator {
             ? await adapter.generateStoryTurnStream(reqPayload, wrappedCallbacks)
             : await adapter.generateStoryTurn(reqPayload);
 
-          this.recordSuccess(target.id);
+          this.recordSuccess(target.id, target.model);
           return {
             ...result,
             ...(requestId ? { requestId } : {}),
@@ -404,7 +481,7 @@ export class AiOrchestrator {
           }
           const classified = classifyProviderError(target.id, err);
           lastError = classified;
-          this.recordFailure(target.id, classified, config);
+          this.recordFailure(target.id, classified, config, target.model);
           console.warn(
             `[AI Continuity] ${target.id} (${target.model}) unavailable: ${classified.category}${classified.statusCode ? ` HTTP ${classified.statusCode}` : ''}`
           );
@@ -453,7 +530,9 @@ export class AiOrchestrator {
     this.checkAndConsumeUserRateLimit(params.uid);
     const config = clampRuntimeAiConfig(params.config);
     const language = normalizeLanguage(params.body?.language);
-    const plan = this.buildExecutionPlan(config);
+    const rawPlan = this.buildExecutionPlan(config);
+    // Reserve Primary daily quota strictly for live chat turns; only use secondary/standby providers for suggestion chips
+    const plan = rawPlan.filter((p) => p.id !== config.primaryProvider);
 
     for (const target of plan) {
       if (params.abortSignal.aborted) {
@@ -469,7 +548,7 @@ export class AiOrchestrator {
           timeoutMs: Math.min(config.timeoutMs, 11000),
           abortSignal: params.abortSignal,
         });
-        this.recordSuccess(target.id);
+        this.recordSuccess(target.id, target.model);
         if (list.length > 0) {
           return {
             suggestions: list,
@@ -480,7 +559,7 @@ export class AiOrchestrator {
       } catch (err) {
         if (params.abortSignal.aborted) throw err;
         const classified = classifyProviderError(target.id, err);
-        this.recordFailure(target.id, classified, config);
+        this.recordFailure(target.id, classified, config, target.model);
       }
     }
 
@@ -517,9 +596,7 @@ export class AiOrchestrator {
 
       const enabled = isPrimary
         ? config.primaryEnabled
-        : isSecondary
-          ? config.secondaryEnabled
-          : false;
+        : config.secondaryEnabled;
 
       const model = isPrimary
         ? config.primaryModel

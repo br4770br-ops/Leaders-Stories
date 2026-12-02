@@ -7,6 +7,7 @@ export type NormalizedAiErrorCategory =
   | 'rate_limited'
   | 'timeout'
   | 'server_error'
+  | 'model_not_found'
   | 'auth_error'
   | 'network_error'
   | 'invalid_response'
@@ -28,7 +29,7 @@ export interface RuntimeAiConfig {
 
 export const DEFAULT_RUNTIME_AI_CONFIG: RuntimeAiConfig = {
   primaryProvider: 'gemini',
-  primaryModel: 'gemini-3.1-flash-lite',
+  primaryModel: 'gemini-4-hydrogen',
   secondaryProvider: 'groq',
   secondaryModel: 'llama-3.1-8b-instant',
   primaryEnabled: true,

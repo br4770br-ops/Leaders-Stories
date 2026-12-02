@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   Bookmark,
@@ -14,7 +14,6 @@ import {
   Wrench,
 } from 'lucide-react';
 import { registerSW } from 'virtual:pwa-register';
-import { AdminDashboard } from './components/AdminDashboard';
 import { AuthScreen } from './components/AuthScreen';
 import { BlockedAccountScreen } from './components/BlockedAccountScreen';
 import { ChatsView } from './components/ChatsView';
@@ -23,10 +22,20 @@ import { HomeView } from './components/HomeView';
 import { LibraryProfileView } from './components/LibraryProfileView';
 import { LoadingSplashScreen } from './components/LoadingSplashScreen';
 import { SearchView } from './components/SearchView';
-import { StoryChatScreen } from './components/StoryChatScreen';
-import { StoryDetailModal } from './components/StoryDetailModal';
 import { ToastProvider } from './components/ToastProvider';
-import { YoursModal } from './components/YoursModal';
+
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const StoryChatScreen = lazy(() =>
+  import('./components/StoryChatScreen').then((m) => ({ default: m.StoryChatScreen }))
+);
+const StoryDetailModal = lazy(() =>
+  import('./components/StoryDetailModal').then((m) => ({ default: m.StoryDetailModal }))
+);
+const YoursModal = lazy(() =>
+  import('./components/YoursModal').then((m) => ({ default: m.YoursModal }))
+);
 import { STORIES_CATALOG } from './data/stories';
 import { YOURS_COMPANIONS } from './data/yoursCompanions';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
@@ -480,6 +489,31 @@ function LeadersStoriesShell() {
     [user]
   );
 
+  const handleToggleFavoriteStable = useCallback(
+    (st: StoryDefinition) => {
+      void handleToggleFavorite(st);
+    },
+    [handleToggleFavorite]
+  );
+
+  const handleInstallApp = useCallback(() => {
+    void install();
+  }, [install]);
+
+  const handleOpenHomeTab = useCallback(() => setActiveTab('home'), []);
+  const handleOpenSearchTab = useCallback(() => setActiveTab('search'), []);
+  const handleOpenProfileTab = useCallback(() => setActiveTab('library'), []);
+  const handleOpenAuthModal = useCallback(() => {
+    pushOverlayHistory('auth');
+    setAuthModalOpen(true);
+  }, [pushOverlayHistory]);
+
+  const handleProfileUpdated = useCallback(async () => {
+    const published = await fetchPublishedAdminStories().catch(() => []);
+    if (published.length > 0) setCustomStories(published);
+    await loadCloudCatalogAndUserData(user, { silent: true });
+  }, [loadCloudCatalogAndUserData, user]);
+
   const handleOpenAdminDashboard = useCallback(() => {
     if (!user || !isAdmin) return;
     pushOverlayHistory('admin');
@@ -702,87 +736,97 @@ function LeadersStoriesShell() {
     );
   }
 
+  const lazyScreenFallback = <div className="min-h-dvh bg-[var(--bg-canvas)]" />;
+
   // Dedicated Main Admin Dashboard (verified via backend + Firebase Auth)
   if (adminDashboardOpen && user && isAdmin) {
     return (
-      <AdminDashboard
-        user={user}
-        appSettings={appSettings}
-        appContent={appContent}
-        customStories={customStories}
-        totalStoriesCount={allStories.length}
-        onBackToApp={() => closeTopOverlay(() => setAdminDashboardOpen(false))}
-        onConfigUpdated={refreshAppConfig}
-        onStoriesUpdated={async () => {
-          const published = await fetchPublishedAdminStories().catch(() => []);
-          setCustomStories(published);
-        }}
-      />
+      <Suspense fallback={lazyScreenFallback}>
+        <AdminDashboard
+          user={user}
+          appSettings={appSettings}
+          appContent={appContent}
+          customStories={customStories}
+          totalStoriesCount={allStories.length}
+          onBackToApp={() => closeTopOverlay(() => setAdminDashboardOpen(false))}
+          onConfigUpdated={refreshAppConfig}
+          onStoriesUpdated={async () => {
+            const published = await fetchPublishedAdminStories().catch(() => []);
+            setCustomStories(published);
+          }}
+        />
+      </Suspense>
     );
   }
 
   // Active Interactive Multi-Character Chat Screen
   if (resolvedActiveChatStory && user && user.emailVerified) {
     return (
-      <StoryChatScreen
-        key={resolvedActiveChatStory.id}
-        story={resolvedActiveChatStory}
-        user={user}
-        preferredLanguage={preferredLanguage}
-        existingProgress={progressMap[resolvedActiveChatStory.id]}
-        existingMeters={relationshipsMap[resolvedActiveChatStory.id]}
-        existingMemories={memoriesMap[resolvedActiveChatStory.id] || []}
-        enableVoiceInput={appSettings.enableVoiceInput}
-        enableAiSuggestions={appSettings.enableAiSuggestions}
-        fallbackStoryModeEnabled={appSettings.fallbackStoryModeEnabled ?? true}
-        onBack={() => closeTopOverlay(() => setActiveChatStory(null))}
-        onOpenStoryInfo={(st) => {
-          try {
-            window.history.replaceState({ view: 'detail' }, '');
-          } catch {
-            // ignore
-          }
-          setActiveChatStory(null);
-          setSelectedStory(st);
-        }}
-        onChangeLanguage={(lang) => {
-          void handleChangeLanguage(lang);
-        }}
-        onLocalTurnSync={handleLocalTurnSync}
-        onDataUpdated={() => loadCloudCatalogAndUserData(user, { silent: true })}
-        onAddCharacter={handleAddCharacter}
-        onRemoveCharacter={handleRemoveCharacter}
-      />
+      <Suspense fallback={lazyScreenFallback}>
+        <StoryChatScreen
+          key={resolvedActiveChatStory.id}
+          story={resolvedActiveChatStory}
+          user={user}
+          preferredLanguage={preferredLanguage}
+          existingProgress={progressMap[resolvedActiveChatStory.id]}
+          existingMeters={relationshipsMap[resolvedActiveChatStory.id]}
+          existingMemories={memoriesMap[resolvedActiveChatStory.id] || []}
+          enableVoiceInput={appSettings.enableVoiceInput}
+          enableAiSuggestions={appSettings.enableAiSuggestions}
+          fallbackStoryModeEnabled={appSettings.fallbackStoryModeEnabled ?? true}
+          onBack={() => closeTopOverlay(() => setActiveChatStory(null))}
+          onOpenStoryInfo={(st) => {
+            try {
+              window.history.replaceState({ view: 'detail' }, '');
+            } catch {
+              // ignore
+            }
+            setActiveChatStory(null);
+            setSelectedStory(st);
+          }}
+          onChangeLanguage={(lang) => {
+            void handleChangeLanguage(lang);
+          }}
+          onLocalTurnSync={handleLocalTurnSync}
+          onDataUpdated={() => loadCloudCatalogAndUserData(user, { silent: true })}
+          onAddCharacter={handleAddCharacter}
+          onRemoveCharacter={handleRemoveCharacter}
+        />
+      </Suspense>
     );
   }
 
   // Story Detail Screen
   if (resolvedSelectedStory) {
     return (
-      <StoryDetailModal
-        story={resolvedSelectedStory}
-        isFavorite={favoriteIds.has(resolvedSelectedStory.id)}
-        hasExistingChat={conversations.some((c) => c.storyId === resolvedSelectedStory.id)}
-        onBack={() => closeTopOverlay(() => setSelectedStory(null))}
-        onToggleFavorite={(st) => void handleToggleFavorite(st)}
-        onStartChat={handleStartChat}
-        onAddCharacter={handleAddCharacter}
-        onRemoveCharacter={handleRemoveCharacter}
-      />
+      <Suspense fallback={lazyScreenFallback}>
+        <StoryDetailModal
+          story={resolvedSelectedStory}
+          isFavorite={favoriteIds.has(resolvedSelectedStory.id)}
+          hasExistingChat={activeChatIds.has(resolvedSelectedStory.id)}
+          onBack={() => closeTopOverlay(() => setSelectedStory(null))}
+          onToggleFavorite={handleToggleFavoriteStable}
+          onStartChat={handleStartChat}
+          onAddCharacter={handleAddCharacter}
+          onRemoveCharacter={handleRemoveCharacter}
+        />
+      </Suspense>
     );
   }
 
   // Dedicated "Yours" Companions Overlay
   if (yoursOpen) {
     return (
-      <YoursModal
-        companions={yoursStories}
-        favoriteIds={favoriteIds}
-        activeChatIds={activeChatIds}
-        onClose={() => closeTopOverlay(() => setYoursOpen(false))}
-        onStartChat={(girl) => handleStartChat(girl, true)}
-        onToggleFavorite={(girl) => void handleToggleFavorite(girl)}
-      />
+      <Suspense fallback={lazyScreenFallback}>
+        <YoursModal
+          companions={yoursStories}
+          favoriteIds={favoriteIds}
+          activeChatIds={activeChatIds}
+          onClose={() => closeTopOverlay(() => setYoursOpen(false))}
+          onStartChat={(girl) => handleStartChat(girl, true)}
+          onToggleFavorite={handleToggleFavoriteStable}
+        />
+      </Suspense>
     );
   }
 
@@ -822,13 +866,13 @@ function LeadersStoriesShell() {
           appSettings={appSettings}
           appContent={appContent}
           isInstallable={isInstallable}
-          onInstallApp={() => void install()}
-          onOpenSearch={() => setActiveTab('search')}
-          onOpenProfile={() => setActiveTab('library')}
+          onInstallApp={handleInstallApp}
+          onOpenSearch={handleOpenSearchTab}
+          onOpenProfile={handleOpenProfileTab}
           onOpenAdminDashboard={handleOpenAdminDashboard}
           onSelectStory={handleSelectStory}
           onResumeConversation={handleStartChat}
-          onToggleFavorite={(st) => void handleToggleFavorite(st)}
+          onToggleFavorite={handleToggleFavoriteStable}
         />
       )}
 
@@ -837,7 +881,7 @@ function LeadersStoriesShell() {
           stories={allStories}
           favoriteIds={favoriteIds}
           onSelectStory={handleSelectStory}
-          onToggleFavorite={(st) => void handleToggleFavorite(st)}
+          onToggleFavorite={handleToggleFavoriteStable}
         />
       )}
 
@@ -848,12 +892,9 @@ function LeadersStoriesShell() {
           conversations={conversations}
           progressMap={progressMap}
           appContent={appContent}
-          onOpenAuth={() => {
-            pushOverlayHistory('auth');
-            setAuthModalOpen(true);
-          }}
+          onOpenAuth={handleOpenAuthModal}
           onResumeStory={handleStartChat}
-          onExploreHome={() => setActiveTab('home')}
+          onExploreHome={handleOpenHomeTab}
         />
       )}
 
@@ -872,21 +913,14 @@ function LeadersStoriesShell() {
           isInstallable={isInstallable}
           isInstalled={isInstalled}
           isIOS={isIOS}
-          onInstallApp={() => void install()}
-          onOpenAuth={() => {
-            pushOverlayHistory('auth');
-            setAuthModalOpen(true);
-          }}
+          onInstallApp={handleInstallApp}
+          onOpenAuth={handleOpenAuthModal}
           onOpenAdminDashboard={handleOpenAdminDashboard}
           onSelectStory={handleSelectStory}
           onResumeStory={handleStartChat}
-          onToggleFavorite={(st) => void handleToggleFavorite(st)}
+          onToggleFavorite={handleToggleFavoriteStable}
           onChangeLanguage={handleChangeLanguage}
-          onProfileUpdated={async () => {
-            const published = await fetchPublishedAdminStories().catch(() => []);
-            if (published.length > 0) setCustomStories(published);
-            await loadCloudCatalogAndUserData(user, { silent: true });
-          }}
+          onProfileUpdated={handleProfileUpdated}
         />
       )}
 
@@ -907,7 +941,7 @@ function LeadersStoriesShell() {
       {/* Fixed 4-Tab Bottom Navigation (Free Experience — No Store/Coins/VIP) */}
       <nav
         aria-label="Primary navigation"
-        className="fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#0D0D11]/95 backdrop-blur-xl border-t border-zinc-200 dark:border-white/[0.08] pb-safe"
+        className="fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#0D0D11]/95 backdrop-blur-md border-t border-zinc-200 dark:border-white/[0.08] pb-safe"
       >
         <div className="max-w-xl mx-auto grid grid-cols-4 h-16 items-center">
           {(

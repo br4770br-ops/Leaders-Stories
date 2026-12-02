@@ -17,7 +17,7 @@ interface StoryDetailModalProps {
   onRemoveCharacter: (storyId: string, characterId: string) => void;
 }
 
-export const StoryDetailModal: React.FC<StoryDetailModalProps> = ({
+export const StoryDetailModal: React.FC<StoryDetailModalProps> = React.memo(({
   story,
   isFavorite,
   hasExistingChat,
@@ -341,4 +341,4 @@ export const StoryDetailModal: React.FC<StoryDetailModalProps> = ({
       )}
     </div>
   );
-};
+});

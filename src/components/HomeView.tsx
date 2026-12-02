@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -62,7 +62,7 @@ function splitTitleWords(title: string): { lead: string; accent: string } {
   };
 }
 
-export const HomeView: React.FC<HomeViewProps> = ({
+export const HomeView: React.FC<HomeViewProps> = React.memo(({
   stories,
   yoursCompanions,
   favoriteIds,
@@ -86,10 +86,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [spotlightIndex, setSpotlightIndex] = useState<number | null>(null);
   const posterDeckRef = useRef<HTMLDivElement | null>(null);
 
-  const handleCategoryChange = (cat: StoryCategory) => {
+  const handleCategoryChange = useCallback((cat: StoryCategory) => {
     setActiveCategory(cat);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
 
   const posterDeckStories = useMemo(() => {
     const priorityIds = [
@@ -132,6 +132,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const step = Math.max(260, Math.round(el.clientWidth * 0.72));
     el.scrollBy({ left: direction * step, behavior: 'smooth' });
   };
+
+  const activeChatIds = useMemo(
+    () => new Set(conversations.map((c) => c.storyId)),
+    [conversations]
+  );
 
   const continueReadingItems = useMemo(() => {
     const storyMap = new Map([...stories, ...yoursCompanions].map((s) => [s.id, s]));
@@ -223,7 +228,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   return (
     <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-28">
       {/* Sleek Glassmorphic Top Header */}
-      <header className="sticky top-0 z-30 bg-[var(--bg-canvas)]/90 backdrop-blur-2xl border-b border-zinc-200/80 dark:border-white/[0.06] pt-safe">
+      <header className="sticky top-0 z-30 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-zinc-200/80 dark:border-white/[0.06] pt-safe">
         <div className="max-w-7xl mx-auto px-4 h-15 flex items-center justify-between gap-4">
           <button
             type="button"
@@ -384,7 +389,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {posterDeckStories.map((story, idx) => {
                     const { lead, accent } = splitTitleWords(story.title);
                     const isFav = favoriteIds.has(story.id);
-                    const hasActiveChat = conversations.some((c) => c.storyId === story.id);
+                    const hasActiveChat = activeChatIds.has(story.id);
                     const editionNo = String(idx + 1).padStart(2, '0');
 
                     return (
@@ -763,4 +768,4 @@ export const HomeView: React.FC<HomeViewProps> = ({
       />
     </div>
   );
-};
+});

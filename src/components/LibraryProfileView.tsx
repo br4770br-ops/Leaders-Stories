@@ -87,7 +87,7 @@ function formatMemberSince(profileCreatedAt: unknown, metadataCreationTime?: str
   return 'Active member';
 }
 
-export const LibraryProfileView: React.FC<LibraryProfileViewProps> = ({
+export const LibraryProfileView: React.FC<LibraryProfileViewProps> = React.memo(({
   user,
   profile,
   preferredLanguage,
@@ -320,7 +320,7 @@ export const LibraryProfileView: React.FC<LibraryProfileViewProps> = ({
 
   return (
     <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-24">
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#0A0A0D]/95 backdrop-blur-xl border-b border-zinc-200 dark:border-white/[0.06] pt-safe px-4 h-14 flex items-center">
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#0A0A0D]/95 backdrop-blur-md border-b border-zinc-200 dark:border-white/[0.06] pt-safe px-4 h-14 flex items-center">
         <div className="max-w-5xl w-full mx-auto flex items-center justify-between">
           <h1 className="font-display text-xl font-bold">Library & Account</h1>
           {!isInstalled && (isInstallable || isIOS) && (
@@ -865,4 +865,4 @@ export const LibraryProfileView: React.FC<LibraryProfileViewProps> = ({
       />
     </div>
   );
-};
+});

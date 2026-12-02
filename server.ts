@@ -5,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
 import {
   AiOrchestrator,
   ContinuityUnavailableError,
@@ -415,6 +414,7 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     const snapshots = aiOrchestrator.getHealthSnapshots(DEFAULT_RUNTIME_AI_CONFIG);
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       hasGeminiKey: snapshots.find((s) => s.id === 'gemini')?.configured ?? false,
@@ -435,12 +435,17 @@ async function startServer() {
   });
 
   app.get('/api/admin/ai-status', requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
-    const settings = await getAppSettingsCached(true);
-    res.json({
-      config: settings.runtimeAiConfig,
-      snapshots: aiOrchestrator.getHealthSnapshots(settings.runtimeAiConfig),
-      checkedAt: Date.now(),
-    });
+    try {
+      const settings = await getAppSettingsCached(true);
+      res.json({
+        config: settings.runtimeAiConfig,
+        snapshots: aiOrchestrator.getHealthSnapshots(settings.runtimeAiConfig),
+        checkedAt: Date.now(),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to check AI status';
+      res.status(500).json({ error: message });
+    }
   });
 
   app.post('/api/admin/validate-user-action', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
@@ -492,12 +497,14 @@ async function startServer() {
 
     const abortController = new AbortController();
     let clientClosed = false;
-    req.on('close', () => {
-      clientClosed = true;
-      abortController.abort();
-    });
-
     const pingInterval = setInterval(writePing, 3000);
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        abortController.abort();
+      }
+      clearInterval(pingInterval);
+    });
 
     try {
       const uid = req.firebaseUser?.uid || 'anonymous';
@@ -555,9 +562,11 @@ async function startServer() {
 
     const abortController = new AbortController();
     let clientClosed = false;
-    req.on('close', () => {
-      clientClosed = true;
-      abortController.abort();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        abortController.abort();
+      }
     });
 
     try {
@@ -608,9 +617,11 @@ async function startServer() {
 
     const abortController = new AbortController();
     let clientClosed = false;
-    req.on('close', () => {
-      clientClosed = true;
-      abortController.abort();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        abortController.abort();
+      }
     });
 
     try {
@@ -648,8 +659,12 @@ async function startServer() {
   });
 
   const httpServer = http.createServer(app);
+  // Keep timeouts above Render/ALB proxy idle timeout (~60s) to prevent random 502s
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
 
   if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -662,6 +677,7 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    const indexHtmlPath = path.join(distDir, 'index.html');
     app.use(
       express.static(distDir, {
         maxAge: '30d',
@@ -679,11 +695,35 @@ async function startServer() {
         },
       })
     );
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (
+        /\.(?:js|mjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|json|webmanifest|txt|xml)$/i.test(
+          req.path
+        ) ||
+        req.path.startsWith('/assets/') ||
+        req.path.startsWith('/src/')
+      ) {
+        res.status(404).end();
+        return;
+      }
+      if (!fs.existsSync(indexHtmlPath)) {
+        res.status(503).send('Application build missing. Run npm run build first.');
+        return;
+      }
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.sendFile(indexHtmlPath);
     });
   }
+
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    console.error('Unhandled server error:', err instanceof Error ? err.message : 'Unknown');
+    if (res.headersSent) return;
+    if (req.path.startsWith('/api/')) {
+      res.status(500).json({ error: 'Internal server error.' });
+      return;
+    }
+    res.status(500).send('Something went wrong. Please refresh and try again.');
+  });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`LEADERS STORIES server running on http://0.0.0.0:${PORT}`);

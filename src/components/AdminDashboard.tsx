@@ -1177,12 +1177,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <label className="text-xs font-medium text-zinc-500">Primary Model</label>
                       <input
                         type="text"
-                        value={settingsDraft.primaryAiModel || 'gemini-3.1-flash-lite'}
+                        value={settingsDraft.primaryAiModel || 'gemini-4-hydrogen'}
                         onChange={(e) =>
                           setSettingsDraft((s) => ({ ...s, primaryAiModel: e.target.value }))
                         }
                         maxLength={120}
-                        placeholder="gemini-3.1-flash-lite"
+                        placeholder="gemini-4-hydrogen"
                         className="mt-1 w-full min-h-[42px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-3 text-sm"
                       />
                     </div>
@@ -1430,8 +1430,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     )}
                   </div>
 
-                  <div className="rounded-xl bg-zinc-100 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.07] p-3 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    Server environment variables used: <code className="font-semibold">GEMINI_API_KEY</code> (Primary), optional <code className="font-semibold">GROQ_API_KEY</code>, optional <code className="font-semibold">CLOUDFLARE_ACCOUNT_ID</code> &amp; <code className="font-semibold">CLOUDFLARE_API_TOKEN</code>. Save changes above after adjusting models or fallback rules.
+                  <div className="rounded-xl bg-zinc-100 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.07] p-3 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed space-y-1">
+                    <div>
+                      Server environment variables used: <code className="font-semibold">GEMINI_API_KEY</code> (Primary), optional <code className="font-semibold">GROQ_API_KEY</code> (free tier), optional <code className="font-semibold">CLOUDFLARE_ACCOUNT_ID</code> &amp; <code className="font-semibold">CLOUDFLARE_API_TOKEN</code> (free daily neurons).
+                    </div>
+                    <div>
+                      Configured secondary/standby providers take over automatically when Primary hits its daily limit, and Story Continuity Mode keeps unlimited chats progressing without repetition whenever all live keys are offline.
+                    </div>
                   </div>
                 </section>
               </div>

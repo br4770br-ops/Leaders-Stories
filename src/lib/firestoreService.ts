@@ -1862,7 +1862,7 @@ export async function saveAppSettings(
       primaryAiProvider: validPrimary.includes(settings.primaryAiProvider || '')
         ? settings.primaryAiProvider
         : DEFAULT_APP_SETTINGS.primaryAiProvider,
-      primaryAiModel: (settings.primaryAiModel || DEFAULT_APP_SETTINGS.primaryAiModel || 'gemini-3.1-flash-lite')
+      primaryAiModel: (settings.primaryAiModel || DEFAULT_APP_SETTINGS.primaryAiModel || 'gemini-4-hydrogen')
         .trim()
         .slice(0, 80),
       secondaryAiProvider: validSecondary.includes(settings.secondaryAiProvider || '')
