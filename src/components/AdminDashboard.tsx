@@ -44,9 +44,11 @@ import {
   ACCENT_COLOR_PRESETS,
   DEFAULT_APP_CONTENT,
   DEFAULT_APP_SETTINGS,
+  type AiProviderChoice,
   type AnnouncementType,
   type AppContentConfig,
   type AppSettingsConfig,
+  type SecondaryAiProviderChoice,
 } from '../types/appConfig';
 import type { StoryDefinition, UserProfileRecord } from '../types/story';
 import { AdminStudioModal } from './AdminStudioModal';
@@ -71,6 +73,21 @@ interface AdminDashboardProps {
   onBackToApp: () => void;
   onConfigUpdated: () => Promise<void>;
   onStoriesUpdated: () => Promise<void>;
+}
+
+interface ProviderHealthSnapshot {
+  id: AiProviderChoice;
+  label: string;
+  configured: boolean;
+  enabled: boolean;
+  role: 'primary' | 'secondary' | 'standby';
+  state: 'available' | 'cooling_down' | 'quota_exhausted' | 'auth_error' | 'disabled' | 'not_configured';
+  cooldownUntil?: number;
+  lastFailureCategory?: string;
+  lastFailureAt?: number;
+  lastSuccessAt?: number;
+  consecutiveFailures?: number;
+  model: string;
 }
 
 const PAGE_SIZE = 10;
@@ -141,6 +158,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [settingsDraft, setSettingsDraft] = useState<AppSettingsConfig>(appSettings);
   const [savingSettings, setSavingSettings] = useState(false);
   const [confirmResetSettingsOpen, setConfirmResetSettingsOpen] = useState(false);
+  const [aiStatusSnapshots, setAiStatusSnapshots] = useState<ProviderHealthSnapshot[]>([]);
+  const [loadingAiStatus, setLoadingAiStatus] = useState(false);
+  const [aiStatusError, setAiStatusError] = useState<string | null>(null);
 
   // Content management draft state
   const [contentDraft, setContentDraft] = useState<AppContentConfig>(appContent);
@@ -177,6 +197,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setLoadingUsers(false);
     }
   }, []);
+
+  const loadAiStatus = useCallback(async () => {
+    setLoadingAiStatus(true);
+    setAiStatusError(null);
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch('/api/admin/ai-status', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await resp.json()) as {
+        snapshots?: ProviderHealthSnapshot[];
+        error?: string;
+      };
+      if (!resp.ok) {
+        throw new Error(data.error || 'Unable to load provider status.');
+      }
+      setAiStatusSnapshots(Array.isArray(data.snapshots) ? data.snapshots : []);
+    } catch (err) {
+      setAiStatusError(err instanceof Error ? err.message : 'Unable to fetch AI provider health.');
+    } finally {
+      setLoadingAiStatus(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (verifiedAdmin && activeSection === 'settings') {
+      void loadAiStatus();
+    }
+  }, [verifiedAdmin, activeSection, loadAiStatus]);
 
   // Verify Main Admin credentials against backend /api/admin/session
   useEffect(() => {
@@ -298,6 +347,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const target = override || settingsDraft;
       await saveAppSettings(user, target);
       await onConfigUpdated();
+      void loadAiStatus();
       notify({
         title: 'Settings saved',
         description: 'Application settings updated across the platform.',
@@ -1089,6 +1139,301 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </section>
                 </div>
+              </div>
+
+              {/* AI Continuity & Provider Controls (Non-Secret Operational Config + Live Health) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <section className="rounded-2xl bg-white dark:bg-[#141419] border border-zinc-200 dark:border-white/10 p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-base font-bold">
+                        AI Continuity &amp; Provider Routing
+                      </h2>
+                      <p className="text-xs text-zinc-500">
+                        Configure failover providers, Story Continuity fallback mode, and token limits. API secrets remain server-side only.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-medium text-zinc-500">Primary Provider</label>
+                      <select
+                        value={settingsDraft.primaryAiProvider || 'gemini'}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            primaryAiProvider: e.target.value as AiProviderChoice,
+                          }))
+                        }
+                        className="mt-1 w-full min-h-[42px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-3 text-sm"
+                      >
+                        <option value="gemini">Google Gemini (Primary Default)</option>
+                        <option value="groq">Groq API (Llama)</option>
+                        <option value="cloudflare">Cloudflare Workers AI</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-zinc-500">Primary Model</label>
+                      <input
+                        type="text"
+                        value={settingsDraft.primaryAiModel || 'gemini-3.1-flash-lite'}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({ ...s, primaryAiModel: e.target.value }))
+                        }
+                        maxLength={120}
+                        placeholder="gemini-3.1-flash-lite"
+                        className="mt-1 w-full min-h-[42px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-medium text-zinc-500">Secondary Failover Provider</label>
+                      <select
+                        value={settingsDraft.secondaryAiProvider || 'groq'}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            secondaryAiProvider: e.target.value as SecondaryAiProviderChoice,
+                          }))
+                        }
+                        className="mt-1 w-full min-h-[42px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-3 text-sm"
+                      >
+                        <option value="groq">Groq API (Optional Free Tier)</option>
+                        <option value="cloudflare">Cloudflare Workers AI (Optional Free Tier)</option>
+                        <option value="gemini">Google Gemini</option>
+                        <option value="none">Disabled (Story Fallback Only)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-zinc-500">Secondary Model</label>
+                      <input
+                        type="text"
+                        value={settingsDraft.secondaryAiModel || 'llama-3.1-8b-instant'}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({ ...s, secondaryAiModel: e.target.value }))
+                        }
+                        maxLength={120}
+                        placeholder="llama-3.1-8b-instant"
+                        className="mt-1 w-full min-h-[42px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 pt-1">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium">Enable Primary AI Provider</div>
+                        <div className="text-xs text-zinc-500">
+                          Route story turns through Primary when healthy.
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settingsDraft.primaryProviderEnabled ?? true}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({ ...s, primaryProviderEnabled: e.target.checked }))
+                        }
+                        className="w-4 h-4 accent-[#E5233D]"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium">Enable Secondary AI Failover</div>
+                        <div className="text-xs text-zinc-500">
+                          Automatically fail over when Primary hits quota, 429, or timeouts.
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settingsDraft.secondaryProviderEnabled ?? true}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({ ...s, secondaryProviderEnabled: e.target.checked }))
+                        }
+                        className="w-4 h-4 accent-[#E5233D]"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium">Enable Story Continuity Fallback Mode</div>
+                        <div className="text-xs text-zinc-500">
+                          Continue scenes with interactive story logic when all AI providers are temporarily offline.
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settingsDraft.fallbackStoryModeEnabled ?? true}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({ ...s, fallbackStoryModeEnabled: e.target.checked }))
+                        }
+                        className="w-4 h-4 accent-[#E5233D]"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                    <div>
+                      <label className="text-[11px] font-medium text-zinc-500">Max Tokens</label>
+                      <input
+                        type="number"
+                        min={200}
+                        max={1400}
+                        value={settingsDraft.aiMaxOutputTokens ?? 650}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            aiMaxOutputTokens: Number(e.target.value) || 650,
+                          }))
+                        }
+                        className="mt-1 w-full min-h-[38px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-2.5 text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-medium text-zinc-500">Retry Limit</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={2}
+                        value={settingsDraft.aiRetryLimit ?? 1}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            aiRetryLimit: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="mt-1 w-full min-h-[38px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-2.5 text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-medium text-zinc-500">Timeout (ms)</label>
+                      <input
+                        type="number"
+                        min={4000}
+                        max={25000}
+                        step={500}
+                        value={settingsDraft.aiTimeoutMs ?? 12000}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            aiTimeoutMs: Number(e.target.value) || 12000,
+                          }))
+                        }
+                        className="mt-1 w-full min-h-[38px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-2.5 text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-medium text-zinc-500">Cooldown (min)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={settingsDraft.aiCooldownMinutes ?? 10}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            aiCooldownMinutes: Number(e.target.value) || 10,
+                          }))
+                        }
+                        className="mt-1 w-full min-h-[38px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-2.5 text-xs tabular-nums"
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                <section className="rounded-2xl bg-white dark:bg-[#141419] border border-zinc-200 dark:border-white/10 p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-base font-bold">
+                        Live AI Provider Health Status
+                      </h2>
+                      <p className="text-xs text-zinc-500">
+                        Server-side availability &amp; cooldown telemetry (no API keys displayed).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadAiStatus()}
+                      disabled={loadingAiStatus}
+                      className="min-h-[36px] px-3 rounded-xl border border-zinc-200 dark:border-white/10 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingAiStatus ? 'animate-spin' : ''}`} />
+                      Refresh
+                    </button>
+                  </div>
+
+                  {aiStatusError && (
+                    <div className="rounded-xl bg-red-500/10 border border-red-500/20 px-3 py-2 text-xs text-red-500">
+                      {aiStatusError}
+                    </div>
+                  )}
+
+                  <div className="space-y-2.5">
+                    {aiStatusSnapshots.map((snap) => {
+                      const stateBadge =
+                        snap.state === 'available'
+                          ? 'bg-emerald-500/15 text-emerald-500'
+                          : snap.state === 'cooling_down' || snap.state === 'quota_exhausted'
+                          ? 'bg-amber-500/15 text-amber-500'
+                          : 'bg-zinc-500/15 text-zinc-400';
+
+                      return (
+                        <div
+                          key={snap.id}
+                          className="rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/[0.08] p-3.5 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2">
+                              <span className="font-display text-sm font-bold">{snap.label}</span>
+                              <span className="px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-white/[0.06] text-[10px] font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
+                                {snap.role}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold ${
+                                  snap.configured
+                                    ? 'bg-sky-500/15 text-sky-500'
+                                    : 'bg-zinc-500/15 text-zinc-400'
+                                }`}
+                              >
+                                {snap.configured ? 'Key Configured' : 'Not Configured'}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold capitalize ${stateBadge}`}
+                              >
+                                {snap.state.replace('_', ' ')}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-[11px] text-zinc-500 flex flex-wrap items-center justify-between gap-2">
+                            <span>Model: {snap.model}</span>
+                            {snap.cooldownUntil && snap.cooldownUntil > Date.now() ? (
+                              <span className="text-amber-500 tabular-nums">
+                                Cooldown until {formatDateTimeLabel(snap.cooldownUntil)}
+                              </span>
+                            ) : null}
+                          </div>
+                          {snap.lastFailureCategory && (
+                            <div className="text-[11px] text-amber-600 dark:text-amber-300/90">
+                              Last signal: {snap.lastFailureCategory.replace(/_/g, ' ')}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {aiStatusSnapshots.length === 0 && !loadingAiStatus && (
+                      <div className="text-xs text-zinc-500 py-4 text-center">
+                        Click Refresh to inspect live server provider health.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl bg-zinc-100 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.07] p-3 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Server environment variables used: <code className="font-semibold">GEMINI_API_KEY</code> (Primary), optional <code className="font-semibold">GROQ_API_KEY</code>, optional <code className="font-semibold">CLOUDFLARE_ACCOUNT_ID</code> &amp; <code className="font-semibold">CLOUDFLARE_API_TOKEN</code>. Save changes above after adjusting models or fallback rules.
+                  </div>
+                </section>
               </div>
             </div>
           )}

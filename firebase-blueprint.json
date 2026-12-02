@@ -118,6 +118,17 @@
         "accentColor": { "type": "string", "maxLength": 16 },
         "enableVoiceInput": { "type": "boolean" },
         "enableAiSuggestions": { "type": "boolean" },
+        "primaryAiProvider": { "type": "string", "enum": ["gemini", "groq", "cloudflare"] },
+        "primaryAiModel": { "type": "string", "maxLength": 80 },
+        "secondaryAiProvider": { "type": "string", "enum": ["none", "gemini", "groq", "cloudflare"] },
+        "secondaryAiModel": { "type": "string", "maxLength": 80 },
+        "primaryProviderEnabled": { "type": "boolean" },
+        "secondaryProviderEnabled": { "type": "boolean" },
+        "fallbackStoryModeEnabled": { "type": "boolean" },
+        "aiMaxOutputTokens": { "type": "integer" },
+        "aiRetryLimit": { "type": "integer" },
+        "aiTimeoutMs": { "type": "integer" },
+        "aiCooldownMinutes": { "type": "integer" },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -242,6 +253,10 @@
         "choicesMade": {
           "type": "array"
         },
+        "storySummary": {
+          "type": "string",
+          "maxLength": 600
+        },
         "savedCharacterIds": {
           "type": "array"
         },
@@ -344,6 +359,18 @@
         },
         "metersSnapshot": {
           "type": "array"
+        },
+        "requestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "responseSource": {
+          "type": "string",
+          "enum": ["ai", "fallback"]
+        },
+        "providerUsed": {
+          "type": "string",
+          "maxLength": 40
         },
         "sequence": {
           "type": "integer"

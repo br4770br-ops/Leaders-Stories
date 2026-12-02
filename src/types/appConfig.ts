@@ -1,5 +1,7 @@
 export type ThemeMode = 'dark' | 'light';
 export type AnnouncementType = 'info' | 'warning' | 'success';
+export type AiProviderChoice = 'gemini' | 'groq' | 'cloudflare';
+export type SecondaryAiProviderChoice = 'none' | AiProviderChoice;
 
 export interface AppSettingsConfig {
   appName: string;
@@ -19,6 +21,17 @@ export interface AppSettingsConfig {
   accentColor: string;
   enableVoiceInput: boolean;
   enableAiSuggestions: boolean;
+  primaryAiProvider?: AiProviderChoice;
+  primaryAiModel?: string;
+  secondaryAiProvider?: SecondaryAiProviderChoice;
+  secondaryAiModel?: string;
+  primaryProviderEnabled?: boolean;
+  secondaryProviderEnabled?: boolean;
+  fallbackStoryModeEnabled?: boolean;
+  aiMaxOutputTokens?: number;
+  aiRetryLimit?: number;
+  aiTimeoutMs?: number;
+  aiCooldownMinutes?: number;
   updatedBy?: string;
   updatedAt?: unknown;
 }
@@ -65,6 +78,17 @@ export const DEFAULT_APP_SETTINGS: AppSettingsConfig = {
   accentColor: '#E5233D',
   enableVoiceInput: true,
   enableAiSuggestions: true,
+  primaryAiProvider: 'gemini',
+  primaryAiModel: 'gemini-3.1-flash-lite',
+  secondaryAiProvider: 'groq',
+  secondaryAiModel: 'llama-3.1-8b-instant',
+  primaryProviderEnabled: true,
+  secondaryProviderEnabled: true,
+  fallbackStoryModeEnabled: true,
+  aiMaxOutputTokens: 650,
+  aiRetryLimit: 1,
+  aiTimeoutMs: 16000,
+  aiCooldownMinutes: 5,
 };
 
 export const DEFAULT_APP_CONTENT: AppContentConfig = {

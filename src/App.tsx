@@ -284,14 +284,13 @@ function LeadersStoriesShell() {
       void loadCloudCatalogAndUserData(fbUser, {
         silent: initialBootDoneRef.current || (!needsInitialRestore && isVerified),
       });
-      void refreshAppConfig();
     });
 
     return () => {
       window.clearTimeout(safetyTimer);
       unsub();
     };
-  }, [loadCloudCatalogAndUserData, refreshAppConfig]);
+  }, [loadCloudCatalogAndUserData]);
 
   useEffect(() => {
     if (authReady && !restoringCloud) {
@@ -497,8 +496,10 @@ function LeadersStoriesShell() {
       sceneIndex: number;
       meters: RelationshipMeterValue[];
       choicesMade?: string[];
+      storySummary?: string;
       endingReached?: string;
       newMemory?: StoryMemoryRecord;
+      clearMemories?: boolean;
     }) => {
       const uid = user?.uid;
       if (!uid) return;
@@ -528,6 +529,10 @@ function LeadersStoriesShell() {
           status: payload.endingReached ? 'completed' : 'active',
           endingReached: payload.endingReached,
           choicesMade: payload.choicesMade ?? prev[payload.story.id]?.choicesMade ?? [],
+          storySummary:
+            typeof payload.storySummary === 'string'
+              ? payload.storySummary
+              : prev[payload.story.id]?.storySummary,
           savedCharacterIds: payload.story.characters.map((c) => c.id),
         },
       }));
@@ -535,12 +540,24 @@ function LeadersStoriesShell() {
         ...prev,
         [payload.story.id]: payload.meters,
       }));
-      if (payload.newMemory) {
-        const mem = payload.newMemory;
+      if (payload.clearMemories) {
         setMemoriesMap((prev) => ({
           ...prev,
-          [payload.story.id]: [...(prev[payload.story.id] || []), mem],
+          [payload.story.id]: [],
         }));
+      } else if (payload.newMemory) {
+        const mem = payload.newMemory;
+        setMemoriesMap((prev) => {
+          const existingList = prev[payload.story.id] || [];
+          const normSummary = mem.summary.trim().toLowerCase();
+          if (existingList.some((m) => m.summary.trim().toLowerCase() === normSummary)) {
+            return prev;
+          }
+          return {
+            ...prev,
+            [payload.story.id]: [...existingList, mem],
+          };
+        });
       }
     },
     [user?.uid]
@@ -717,6 +734,7 @@ function LeadersStoriesShell() {
         existingMemories={memoriesMap[resolvedActiveChatStory.id] || []}
         enableVoiceInput={appSettings.enableVoiceInput}
         enableAiSuggestions={appSettings.enableAiSuggestions}
+        fallbackStoryModeEnabled={appSettings.fallbackStoryModeEnabled ?? true}
         onBack={() => closeTopOverlay(() => setActiveChatStory(null))}
         onOpenStoryInfo={(st) => {
           try {

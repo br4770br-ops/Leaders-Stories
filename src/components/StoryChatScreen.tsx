@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  attachStoryReplyToTurnInCloud,
   buildInitialStorySessionData,
   initializeStorySessionInCloud,
   loadConversationMessages,
@@ -38,8 +39,17 @@ import {
   resumeStoryEndingInCloud,
   rewindLastTurnInCloud,
   saveStoryContinueToCloud,
-  saveTurnToCloud,
+  saveUserMessageBeforeAiInCloud,
 } from '../lib/firestoreService';
+import {
+  FRIENDLY_STORY_NOTICES,
+  generateFallbackStoryTurn,
+  generateFallbackSuggestions,
+  rebuildCompactStorySummaryFromMessages,
+  resolveConversationPreview,
+  sanitizeUserFacingStoryNotice,
+  updateCompactStorySummary,
+} from '../lib/storyContinuity';
 import type {
   ChatTurnMessage,
   LanguageCode,
@@ -106,6 +116,9 @@ interface StoryTurnApiResponse {
   };
   storyChoices?: string[];
   endingTriggered?: string;
+  responseSource?: 'ai' | 'fallback';
+  providerUsed?: string;
+  modelUsed?: string;
 }
 
 interface StoryChatScreenProps {
@@ -117,6 +130,7 @@ interface StoryChatScreenProps {
   existingMemories?: StoryMemoryRecord[];
   enableVoiceInput?: boolean;
   enableAiSuggestions?: boolean;
+  fallbackStoryModeEnabled?: boolean;
   onBack: () => void;
   onOpenStoryInfo: (story: StoryDefinition) => void;
   onChangeLanguage: (lang: LanguageCode) => void;
@@ -129,8 +143,10 @@ interface StoryChatScreenProps {
     sceneIndex: number;
     meters: RelationshipMeterValue[];
     choicesMade?: string[];
+    storySummary?: string;
     endingReached?: string;
     newMemory?: StoryMemoryRecord;
+    clearMemories?: boolean;
   }) => void;
   onDataUpdated: () => Promise<void>;
   onAddCharacter?: (storyId: string, character: Omit<StoryCharacter, 'id' | 'isCustom'>) => void;
@@ -143,34 +159,18 @@ const LANGUAGE_LABELS: Record<LanguageCode, string> = {
   english: 'English',
 };
 
-function isDailyOrFatalStoryErrorText(text: string): boolean {
-  const lower = (text || '').toLowerCase();
+function isHardBlockingStoryError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const lower = raw.toLowerCase();
   return (
-    lower.includes('daily') ||
-    lower.includes('perday') ||
-    lower.includes('generaterequestsperday') ||
-    lower.includes('billing-enabled') ||
-    lower.includes('api_key_invalid') ||
-    lower.includes('permission_denied') ||
-    lower.includes('service key error')
-  );
-}
-
-function isTransientStoryErrorText(text: string): boolean {
-  if (isDailyOrFatalStoryErrorText(text)) return false;
-  const lower = (text || '').toLowerCase();
-  return (
-    lower.includes('busy') ||
-    lower.includes('503') ||
-    lower.includes('unavailable') ||
-    lower.includes('high demand') ||
-    lower.includes('overloaded') ||
-    lower.includes('429') ||
-    lower.includes('too many requests') ||
-    lower.includes('resource_exhausted') ||
-    lower.includes('stalled') ||
-    lower.includes('timed out') ||
-    lower.includes('too long')
+    lower.includes('account blocked') ||
+    lower.includes('maintenance') ||
+    lower.includes('verify your email') ||
+    lower.includes('wait a few seconds') ||
+    lower.includes('sending too fast') ||
+    lower.includes('user_rate_limited') ||
+    lower.includes('session verification') ||
+    lower.includes('authentication required')
   );
 }
 
@@ -392,61 +392,16 @@ function extractValidStoryBeats(
   return groupBeatsIntoCharacterCards(initialBeats, cast).flat();
 }
 
-function formatReadableError(err: unknown, fallback = 'Something went wrong. Please try again.'): string {
-  let msg = err instanceof Error ? err.message : typeof err === 'string' ? err : fallback;
-  for (let depth = 0; depth < 4; depth++) {
-    const trimmed = (msg || '').trim();
-    const jsonStart = trimmed.indexOf('{');
-    const jsonEnd = trimmed.lastIndexOf('}');
-    if (jsonStart === -1 || jsonEnd <= jsonStart) break;
-    try {
-      const parsed = JSON.parse(trimmed.slice(jsonStart, jsonEnd + 1)) as {
-        error?: { message?: string } | string;
-        message?: string;
-      };
-      if (typeof parsed.error === 'string') {
-        msg = parsed.error;
-      } else if (parsed.error && typeof parsed.error === 'object' && typeof parsed.error.message === 'string') {
-        msg = parsed.error.message;
-      } else if (typeof parsed.message === 'string') {
-        msg = parsed.message;
-      } else {
-        break;
-      }
-    } catch {
-      break;
-    }
-  }
-  const clean = (msg || '').trim();
-  const lower = clean.toLowerCase();
-  if (
-    lower.includes('daily') ||
-    lower.includes('perday') ||
-    lower.includes('generaterequestsperday') ||
-    lower.includes('billing-enabled') ||
-    lower.includes('quota exceeded for metric')
-  ) {
-    return 'Free AI daily limit reached for this key. Add a billing-enabled key or retry later.';
-  }
-  if (
-    lower.includes('503') ||
-    lower.includes('unavailable') ||
-    lower.includes('service unavailable') ||
-    lower.includes('high demand') ||
-    lower.includes('overloaded')
-  ) {
-    return 'Story AI servers are busy right now. Please tap Retry in a second.';
-  }
-  if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota') || lower.includes('rate limit')) {
-    return 'AI rate limit reached right now. Please wait a few seconds and tap Retry.';
-  }
-  if (lower.includes('offline') || lower.includes('failed to get document')) {
-    return 'Connection interrupted. Your local story progress is safe.';
-  }
+function formatReadableError(
+  err: unknown,
+  fallback: string = FRIENDLY_STORY_NOTICES.messageSavedWillResume
+): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const lower = raw.toLowerCase();
   if (lower.includes('no document to update') || lower.includes('not-found')) {
     return 'Syncing story session in the background. Please try again.';
   }
-  return clean.slice(0, 220) || fallback;
+  return sanitizeUserFacingStoryNotice(err, fallback);
 }
 
 interface ChatMessageListProps {
@@ -554,6 +509,17 @@ const ChatMessageList: React.FC<ChatMessageListProps> = React.memo(
                         isYours ? 'via-sky-400/50' : 'via-rose-300/30'
                       } to-transparent`}
                     />
+
+                    {cardIdx === 0 && msg.responseSource === 'fallback' && (
+                      <div
+                        className={`flex items-center gap-1.5 text-[10.5px] font-medium ${
+                          isYours ? 'text-sky-300/80' : 'text-amber-300/85'
+                        }`}
+                      >
+                        <BookOpen className="w-3 h-3 shrink-0" />
+                        <span>Story Continuity Mode · Saved Progress</span>
+                      </div>
+                    )}
 
                     {isLatestStoryMsg && cardIdx === 0 && metersToDisplay.length > 0 && (
                       <div
@@ -792,6 +758,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
   existingMemories = [],
   enableVoiceInput = true,
   enableAiSuggestions = true,
+  fallbackStoryModeEnabled = true,
   onBack,
   onOpenStoryInfo,
   onChangeLanguage,
@@ -824,11 +791,23 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       : story.relationshipMeters.map((m) => ({ ...m, value: m.initialValue }))
   );
   const [memories, setMemories] = useState<StoryMemoryRecord[]>(existingMemories);
+
+  useEffect(() => {
+    if (!existingMemories || existingMemories.length === 0) return;
+    setMemories((prev) => {
+      const seen = new Set(prev.map((m) => m.summary.trim().toLowerCase()));
+      const additions = existingMemories.filter(
+        (m) => m.summary && !seen.has(m.summary.trim().toLowerCase())
+      );
+      return additions.length > 0 ? [...prev, ...additions] : prev;
+    });
+  }, [existingMemories]);
   const [currentScene, setCurrentScene] = useState<string>(
     existingProgress?.currentScene || story.openingScene
   );
   const [sceneIndex, setSceneIndex] = useState<number>(existingProgress?.sceneIndex || 0);
   const [choicesMade, setChoicesMade] = useState<string[]>(existingProgress?.choicesMade || []);
+  const [storySummary, setStorySummary] = useState<string>(existingProgress?.storySummary || '');
   const [endingReached, setEndingReached] = useState<string>('');
   const [activeChoices, setActiveChoices] = useState<string[]>(
     !existingProgress ? story.initialChoices[preferredLanguage] || story.initialChoices.hinglish : []
@@ -838,9 +817,35 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
   const [loadingInit, setLoadingInit] = useState(true);
   const [sending, setSending] = useState(false);
   const [streamingBeats, setStreamingBeats] = useState<StoryBeat[]>([]);
+  const [continuityBanner, setContinuityBanner] = useState<string | null>(null);
+  const continuityNoticeShownRef = useRef(false);
+  const updateContinuityBannerForTurn = (
+    responseSource: 'ai' | 'fallback',
+    offlineLocalFallback: boolean
+  ) => {
+    if (responseSource === 'fallback') {
+      if (!continuityNoticeShownRef.current || offlineLocalFallback) {
+        continuityNoticeShownRef.current = true;
+        setContinuityBanner(
+          offlineLocalFallback
+            ? FRIENDLY_STORY_NOTICES.offlineSaved
+            : FRIENDLY_STORY_NOTICES.storyModeContinuing
+        );
+      }
+    } else {
+      continuityNoticeShownRef.current = false;
+      setContinuityBanner(null);
+    }
+  };
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [retryAction, setRetryAction] = useState<
-    | { type: 'send'; text: string; isChoice: boolean }
+    | {
+        type: 'complete_pending';
+        text: string;
+        isChoice: boolean;
+        userSequence: number;
+        requestId?: string;
+      }
     | { type: 'continue' }
     | { type: 'regenerate' }
     | null
@@ -1025,44 +1030,120 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
   useEffect(() => {
     let active = true;
 
-    const syncDerivedSessionState = (msgs: ChatTurnMessage[]) => {
+    const syncDerivedSessionState = (
+      msgs: ChatTurnMessage[],
+      options?: { preferMessageState?: boolean }
+    ) => {
+      const preferMessageState = Boolean(options?.preferMessageState);
       const lastStoryMsg = [...msgs].reverse().find((m) => m.role === 'story');
-      if (lastStoryMsg?.sceneSummary && !existingProgress?.currentScene) {
-        setCurrentScene(lastStoryMsg.sceneSummary);
-      }
+      const resolvedScene =
+        (preferMessageState
+          ? lastStoryMsg?.sceneSummary || existingProgress?.currentScene
+          : existingProgress?.currentScene || lastStoryMsg?.sceneSummary) || story.openingScene;
+      setCurrentScene(resolvedScene);
+
+      const storyTurnsCount = Math.max(0, msgs.filter((m) => m.role === 'story').length - 1);
       const inferredSceneIdx = Math.max(
-        existingProgress?.sceneIndex || 0,
-        Math.floor(Math.max(0, msgs.length - 1) / 2)
+        preferMessageState ? 0 : existingProgress?.sceneIndex || 0,
+        storyTurnsCount
       );
-      setSceneIndex((prev) => Math.max(prev, inferredSceneIdx));
+      setSceneIndex((prev) => (preferMessageState ? inferredSceneIdx : Math.max(prev, inferredSceneIdx)));
+
       if (existingProgress?.endingReached || existingProgress?.status === 'completed') {
         setEndingReached('');
         enqueueCloudWrite(async () => {
           await resumeStoryEndingInCloud(user.uid, story.id);
         });
       }
-      if (existingMeters && existingMeters.length > 0) {
+
+      let resolvedMeters = meters;
+      if (!preferMessageState && existingMeters && existingMeters.length > 0) {
+        resolvedMeters = existingMeters;
         setMeters(existingMeters);
       } else if (lastStoryMsg?.metersSnapshot && lastStoryMsg.metersSnapshot.length > 0) {
-        setMeters((prev) =>
-          prev.map((m) => {
-            const snap = lastStoryMsg.metersSnapshot?.find((s) => s.id === m.id);
-            return snap ? { ...m, value: snap.value } : m;
-          })
-        );
+        resolvedMeters = meters.map((m) => {
+          const snap = lastStoryMsg.metersSnapshot?.find((s) => s.id === m.id);
+          return snap ? { ...m, value: snap.value } : m;
+        });
+        setMeters(resolvedMeters);
+      } else if (existingMeters && existingMeters.length > 0) {
+        resolvedMeters = existingMeters;
+        setMeters(existingMeters);
       }
+
       if (msgs.length <= 1) {
         setActiveChoices(story.initialChoices[preferredLanguage] || story.initialChoices.hinglish);
       }
+
+      const resolvedSummary =
+        !preferMessageState && existingProgress?.storySummary
+          ? existingProgress.storySummary
+          : rebuildCompactStorySummaryFromMessages({
+              messages: msgs,
+              currentScene: resolvedScene,
+              sceneIndex: inferredSceneIdx,
+              choicesMade: existingProgress?.choicesMade || choicesMade,
+              memories,
+              meters: resolvedMeters,
+            });
+      setStorySummary(resolvedSummary);
+
+      return {
+        resolvedScene,
+        resolvedSceneIdx: inferredSceneIdx,
+        resolvedMeters,
+        resolvedSummary,
+      };
     };
 
-    const applySanitizedMessages = (rawMsgs: ChatTurnMessage[]) => {
+    const applySanitizedMessages = (
+      rawMsgs: ChatTurnMessage[],
+      options?: { preferMessageState?: boolean; syncParent?: boolean }
+    ) => {
       const maxSeq = rawMsgs.reduce((acc, m) => Math.max(acc, m.sequence || 0), 0);
       maxSequenceRef.current = Math.max(maxSequenceRef.current, maxSeq);
       const cleanMsgs = rawMsgs.filter((m) => !isPlaceholderStoryMessage(m));
       const finalMsgs = cleanMsgs.length > 0 ? cleanMsgs : rawMsgs.slice(0, 1);
       setMessages(finalMsgs);
-      syncDerivedSessionState(finalMsgs);
+      const derived = syncDerivedSessionState(finalMsgs, {
+        preferMessageState: options?.preferMessageState,
+      });
+
+      const lastMsg = finalMsgs[finalMsgs.length - 1];
+      if (lastMsg?.role === 'user' && lastMsg.userText) {
+        setRetryAction({
+          type: 'complete_pending',
+          text: lastMsg.userText,
+          isChoice: false,
+          userSequence: lastMsg.sequence || finalMsgs.length,
+          requestId: lastMsg.requestId,
+        });
+        setErrorBanner(FRIENDLY_STORY_NOTICES.messageSavedWillResume);
+      } else {
+        setRetryAction(null);
+        setErrorBanner(null);
+      }
+
+      if (options?.syncParent && lastMsg) {
+        const preview = resolveConversationPreview({
+          role: lastMsg.role,
+          userText: lastMsg.userText,
+          beats: lastMsg.beats,
+          fallbackSpeaker: effectiveCharacters[0]?.name || 'Story',
+          fallbackText: derived.resolvedScene,
+        });
+        onLocalTurnSync?.({
+          story,
+          lastMessage: preview.lastMessage,
+          lastSpeaker: preview.lastSpeaker,
+          messageCount: finalMsgs.length,
+          currentScene: derived.resolvedScene,
+          sceneIndex: derived.resolvedSceneIdx,
+          meters: derived.resolvedMeters,
+          storySummary: derived.resolvedSummary,
+        });
+      }
+
       return finalMsgs;
     };
 
@@ -1099,7 +1180,10 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                 lastFresh?.id !== lastCached?.id ||
                 lastFresh?.sequence !== lastCached?.sequence
               ) {
-                const applied = applySanitizedMessages(fresh);
+                const applied = applySanitizedMessages(fresh, {
+                  preferMessageState: true,
+                  syncParent: true,
+                });
                 if (applied.length > 1) {
                   setTimeout(() => scrollToBottom(false), 30);
                 }
@@ -1114,7 +1198,10 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
         if (!active) return;
 
         if (loaded.length > 0) {
-          const cleanLoaded = applySanitizedMessages(loaded);
+          const cleanLoaded = applySanitizedMessages(loaded, {
+            preferMessageState: true,
+            syncParent: true,
+          });
           setLoadingInit(false);
           setTimeout(() => {
             if (cleanLoaded.length > 1) {
@@ -1131,16 +1218,18 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           setMeters(built.meters);
           setCurrentScene(built.progress.currentScene);
           setSceneIndex(0);
+          setStorySummary('');
           setActiveChoices(story.initialChoices[preferredLanguage] || story.initialChoices.hinglish);
           setLoadingInit(false);
           onLocalTurnSync?.({
             story,
             lastMessage: built.conversation.lastMessage,
-            lastSpeaker: built.conversation.lastSpeaker || story.characters[0]?.name || 'Narrator',
+            lastSpeaker: built.conversation.lastSpeaker || effectiveCharacters[0]?.name || 'Story',
             messageCount: 1,
             currentScene: built.progress.currentScene,
             sceneIndex: 0,
             meters: built.meters,
+            storySummary: '',
           });
           setTimeout(() => {
             scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
@@ -1368,17 +1457,11 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
         if (controller.signal.aborted) {
           throw new DOMException('Aborted', 'AbortError');
         }
-        if (attempt > 0) {
-          await new Promise((r) => setTimeout(r, 450));
-          if (controller.signal.aborted) {
-            throw new DOMException('Aborted', 'AbortError');
-          }
-        }
 
         const attemptCtrl = new AbortController();
         const linkAbort = () => attemptCtrl.abort();
         controller.signal.addEventListener('abort', linkAbort, { once: true });
-        const fallbackTimeout = setTimeout(() => attemptCtrl.abort(), 16000);
+        const fallbackTimeout = setTimeout(() => attemptCtrl.abort(), 22000);
 
         try {
           const fallbackResp = await fetch('/api/story/turn', {
@@ -1406,12 +1489,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             fallbackData.error ||
             (fallbackResp.ok ? 'Empty story response' : 'Failed to generate next story scene.');
           lastFallbackErr = new Error(formatReadableError(rawErr, 'Failed to generate next story scene.'));
-          if (
-            isDailyOrFatalStoryErrorText(rawErr) ||
-            (!isTransientStoryErrorText(rawErr) && !rawErr.toLowerCase().includes('empty'))
-          ) {
-            return Promise.reject(lastFallbackErr);
-          }
+          throw lastFallbackErr;
         } catch (err) {
           if (controller.signal.aborted) {
             throw new DOMException('Aborted', 'AbortError');
@@ -1423,10 +1501,8 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
               err instanceof Error
                 ? err
                 : new Error(formatReadableError(err, 'Failed to generate next story scene.'));
-            if (isDailyOrFatalStoryErrorText(lastFallbackErr.message)) {
-              throw lastFallbackErr;
-            }
           }
+          throw lastFallbackErr;
         } finally {
           clearTimeout(fallbackTimeout);
           controller.signal.removeEventListener('abort', linkAbort);
@@ -1450,7 +1526,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     };
 
     try {
-      armWatchdog(12000);
+      armWatchdog(20000);
       let response = await fetch('/api/story/turn-stream', {
         method: 'POST',
         headers: {
@@ -1463,7 +1539,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
 
       if (response.status === 401) {
         activeToken = await getFreshIdToken(user, true);
-        armWatchdog(12000);
+        armWatchdog(20000);
         response = await fetch('/api/story/turn-stream', {
           method: 'POST',
           headers: {
@@ -1551,7 +1627,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
 
       try {
         while (true) {
-          armWatchdog(12500);
+          armWatchdog(20000);
           const { value, done } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
@@ -1621,9 +1697,28 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     }
   };
 
-  const handleSend = async (overrideText?: string, isChoiceSelection = false) => {
-    const textToSend = (overrideText ?? input).trim();
-    if (!textToSend || inFlightRef.current || loadingInit) return;
+  const buildPromptPayloadStory = () => ({
+    id: story.id,
+    title: story.title,
+    tagline: story.tagline,
+    about: story.about,
+    setting: story.setting,
+    primaryCategory: story.primaryCategory,
+    tags: story.tags,
+    characters: effectiveCharacters,
+    possibleEndings: story.possibleEndings,
+    isYoursCompanion: isYours,
+  });
+
+  const completePendingReplyForSavedUser = async (params: {
+    textToSend: string;
+    isChoiceSelection: boolean;
+    priorMessages: ChatTurnMessage[];
+    userSequence: number;
+    requestId: string;
+  }) => {
+    const { textToSend, isChoiceSelection, priorMessages, userSequence, requestId } = params;
+    if (inFlightRef.current || loadingInit) return;
 
     inFlightRef.current = true;
     suggestionsAbortRef.current?.abort();
@@ -1633,70 +1728,19 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     setSending(true);
     setStreamingBeats([]);
 
-    if (!overrideText || input.trim() === textToSend) {
-      setInput('');
-    }
-
-    const baseMessages = [...messages];
-    const baseMaxSeq = baseMessages.reduce((acc, m) => Math.max(acc, m.sequence || 0), maxSequenceRef.current);
-    const nextUserSeq = baseMaxSeq + 1;
     const now = Date.now();
-    const userMsgId = `msg_${nextUserSeq}_${now}`;
-    const storySeq = nextUserSeq + 1;
-    const storyMsgId = `msg_${storySeq}_${now + 1}`;
+    const storySeq = Math.max(userSequence + 1, maxSequenceRef.current + 1);
+    const storyMsgId = `msg_${storySeq}_${now}`;
     maxSequenceRef.current = storySeq;
+    const updatedChoicesMade = isChoiceSelection
+      ? [...choicesMade, textToSend].slice(-50)
+      : choicesMade;
 
-    const optimisticUserMsg: ChatTurnMessage = {
-      id: userMsgId,
-      uid: user.uid,
-      conversationId: story.id,
-      role: 'user',
-      userText: textToSend,
-      sequence: nextUserSeq,
-      localTimestamp: now,
-    };
-
-    setMessages((prev) => [...prev, optimisticUserMsg]);
-    setTimeout(() => scrollToBottom(true), 25);
-
-    try {
-      const idToken = await getFreshIdToken(user);
-      const data = await requestStoryTurnStream(
-        idToken,
-        {
-          story: {
-            id: story.id,
-            title: story.title,
-            tagline: story.tagline,
-            about: story.about,
-            setting: story.setting,
-            tags: story.tags,
-            characters: effectiveCharacters,
-            possibleEndings: story.possibleEndings,
-            isYoursCompanion: isYours,
-          },
-          language: preferredLanguage,
-          currentScene,
-          sceneIndex,
-          recentMessages: baseMessages.filter((m) => !isPlaceholderStoryMessage(m)).slice(-5).map((m) => ({
-            role: m.role,
-            userText: m.userText,
-            beats: m.beats,
-          })),
-          memories: memories.slice(-4).map((m) => ({ summary: m.summary, importance: m.importance })),
-          relationshipMeters: meters,
-          userMessage: textToSend,
-        },
-        (liveBeats) => {
-          setStreamingBeats(liveBeats);
-          scrollDuringStreaming();
-        }
-      );
-
+    const commitStoryTurnResult = (data: StoryTurnApiResponse, offlineLocalFallback = false) => {
       const nextCast = applyAutoGeneratedCharacters(data);
       const storyBeats = extractValidStoryBeats(data.beats, nextCast);
       if (storyBeats.length === 0) {
-        throw new Error('Characters are taking a moment to respond. Please tap Retry.');
+        throw new Error(FRIENDLY_STORY_NOTICES.messageSavedWillResume);
       }
 
       const deltaMap = new Map<string, number>();
@@ -1713,9 +1757,8 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
 
       const nextSceneStr = (data.newScene || currentScene).slice(0, 500);
       const nextSceneIdx = sceneIndex + 1;
-      const updatedChoicesMade = isChoiceSelection
-        ? [...choicesMade, textToSend].slice(-50)
-        : choicesMade;
+      const responseSource = data.responseSource || 'ai';
+      const providerUsed = data.providerUsed;
 
       const memoryToSave =
         data.newMemory?.shouldSave && data.newMemory.summary
@@ -1725,6 +1768,28 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
               charactersInvolved: data.newMemory.charactersInvolved || [],
             }
           : null;
+
+      const newMemRecord: StoryMemoryRecord | undefined = memoryToSave
+        ? {
+            id: `local_${now}`,
+            uid: user.uid,
+            storyId: story.id,
+            summary: memoryToSave.summary,
+            importance: memoryToSave.importance,
+            charactersInvolved: memoryToSave.charactersInvolved,
+          }
+        : undefined;
+
+      const nextSummary = updateCompactStorySummary({
+        currentScene: nextSceneStr,
+        sceneIndex: nextSceneIdx,
+        previousSummary: storySummary,
+        userMessage: textToSend,
+        beats: storyBeats,
+        choicesMade: updatedChoicesMade,
+        memories: newMemRecord ? [...memories, newMemRecord] : memories,
+        meters: updatedMeters,
+      });
 
       const finalStoryMsg: ChatTurnMessage = {
         id: storyMsgId,
@@ -1739,22 +1804,23 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           emoji: m.emoji,
           value: m.value,
         })),
+        requestId,
+        responseSource,
+        providerUsed,
         sequence: storySeq,
-        localTimestamp: now + 1,
+        localTimestamp: now,
       };
 
-      // Update UI immediately without waiting on Firestore batch.commit()
       setStreamingBeats([]);
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== userMsgId),
-        optimisticUserMsg,
-        finalStoryMsg,
-      ]);
+      setMessages((prev) => [...prev, finalStoryMsg]);
       setMeters(updatedMeters);
       setCurrentScene(nextSceneStr);
       setSceneIndex(nextSceneIdx);
       setChoicesMade(updatedChoicesMade);
+      setStorySummary(nextSummary);
       setActiveChoices(Array.isArray(data.storyChoices) ? data.storyChoices.slice(0, 3) : []);
+
+      updateContinuityBannerForTurn(responseSource, offlineLocalFallback);
 
       const triggeredEnding = data.endingTriggered?.trim() || '';
       if (triggeredEnding) {
@@ -1763,73 +1829,146 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
         setEndingReached('');
       }
 
-      const newMemRecord: StoryMemoryRecord | undefined = memoryToSave
-        ? {
-            id: `local_${now}`,
-            uid: user.uid,
-            storyId: story.id,
-            summary: memoryToSave.summary,
-            importance: memoryToSave.importance,
-            charactersInvolved: memoryToSave.charactersInvolved,
-          }
-        : undefined;
-
       if (newMemRecord) {
-        setMemories((prev) => [...prev, newMemRecord]);
+        setMemories((prev) => {
+          const norm = newMemRecord.summary.trim().toLowerCase();
+          if (prev.some((m) => m.summary.trim().toLowerCase() === norm)) return prev;
+          return [...prev, newMemRecord];
+        });
       }
 
-      const totalCountAfterSend = baseMessages.length + 2;
-      const lastBeat = storyBeats[storyBeats.length - 1];
+      const fallbackSpeaker = nextCast[0]?.name || effectiveCharacters[0]?.name || 'Story';
+      const totalCountAfterReply = priorMessages.filter((m) => !isPlaceholderStoryMessage(m)).length + 2;
+      const preview = resolveConversationPreview({
+        role: 'story',
+        beats: storyBeats,
+        fallbackSpeaker,
+        fallbackText: nextSceneStr,
+      });
       onLocalTurnSync?.({
         story,
-        lastMessage: (lastBeat?.text || nextSceneStr).slice(0, 1000),
-        lastSpeaker: lastBeat?.speakerName || story.characters[0]?.name || 'Story',
-        messageCount: totalCountAfterSend,
+        lastMessage: preview.lastMessage,
+        lastSpeaker: preview.lastSpeaker,
+        messageCount: totalCountAfterReply,
         currentScene: nextSceneStr,
         sceneIndex: nextSceneIdx,
         meters: updatedMeters,
         choicesMade: updatedChoicesMade,
+        storySummary: nextSummary,
         endingReached: triggeredEnding || undefined,
         newMemory: newMemRecord,
       });
 
       setTimeout(() => scrollToBottom(true), 30);
 
-      // Persist asynchronously in ordered queue
       enqueueCloudWrite(async () => {
-        await saveTurnToCloud({
+        await attachStoryReplyToTurnInCloud({
           uid: user.uid,
           story,
-          conversationExists: baseMessages.length > 0,
-          userText: textToSend,
-          userSequence: nextUserSeq,
-          userMessageId: userMsgId,
+          conversationExists: true,
+          storySequence: storySeq,
           storyMessageId: storyMsgId,
-          totalMessageCount: totalCountAfterSend,
+          totalMessageCount: totalCountAfterReply,
           storyBeats,
           newScene: nextSceneStr,
           sceneIndex: nextSceneIdx,
           updatedMeters,
           choicesMade: updatedChoicesMade,
+          storySummary: nextSummary,
+          requestId,
+          responseSource,
+          providerUsed,
           endingTriggered: triggeredEnding || undefined,
+          fallbackSpeaker,
           newMemory: memoryToSave,
         });
       });
+    };
+
+    try {
+      const idToken = await getFreshIdToken(user);
+      const data = await requestStoryTurnStream(
+        idToken,
+        {
+          requestId,
+          story: buildPromptPayloadStory(),
+          language: preferredLanguage,
+          currentScene,
+          sceneIndex,
+          storySummary,
+          choicesMade: updatedChoicesMade.slice(-4),
+          recentMessages: priorMessages
+            .filter((m) => !isPlaceholderStoryMessage(m))
+            .slice(-8)
+            .map((m) => ({
+              role: m.role,
+              userText: m.userText,
+              beats: m.beats,
+            })),
+          memories: memories.slice(-10).map((m) => ({ summary: m.summary, importance: m.importance })),
+          relationshipMeters: meters,
+          userMessage: textToSend,
+        },
+        (liveBeats) => {
+          setStreamingBeats(liveBeats);
+          scrollDuringStreaming();
+        }
+      );
+
+      commitStoryTurnResult(data, false);
     } catch (err) {
       const isUnmountAbort = !mountedRef.current && (err as { name?: string })?.name === 'AbortError';
       if (!isUnmountAbort) {
-        setMessages((prev) => prev.filter((m) => m.id !== userMsgId));
-        if (!overrideText) setInput(textToSend);
-        setPlayGuideChoicesOpen(false);
-        setRetryAction({ type: 'send', text: textToSend, isChoice: isChoiceSelection });
-        setErrorBanner(
-          formatReadableError(
-            (err as { name?: string })?.name === 'AbortError'
-              ? 'Connection timed out. Please tap Retry.'
-              : err,
-            'Network error. Your previous conversation is safe.'
-          )
-        );
+        if (fallbackStoryModeEnabled && !isHardBlockingStoryError(err)) {
+          const localFallback = generateFallbackStoryTurn({
+            story: {
+              id: story.id,
+              title: story.title,
+              tagline: story.tagline,
+              about: story.about,
+              setting: story.setting,
+              primaryCategory: story.primaryCategory,
+              tags: story.tags,
+              isYoursCompanion: isYours,
+              characters: effectiveCharacters,
+              possibleEndings: story.possibleEndings,
+            },
+            language: preferredLanguage,
+            currentScene,
+            sceneIndex,
+            userMessage: textToSend,
+            mode: 'reply',
+            meters,
+            choicesMade: updatedChoicesMade,
+            storySummary,
+            recentMessages: priorMessages
+              .filter((m) => !isPlaceholderStoryMessage(m))
+              .slice(-10)
+              .map((m) => ({
+                role: m.role,
+                userText: m.userText,
+                beats: m.beats,
+              })),
+          });
+          commitStoryTurnResult(localFallback, !navigator.onLine);
+        } else {
+          setPlayGuideChoicesOpen(false);
+          setRetryAction({
+            type: 'complete_pending',
+            text: textToSend,
+            isChoice: isChoiceSelection,
+            userSequence,
+            requestId,
+          });
+          setErrorBanner(
+            formatReadableError(
+              (err as { name?: string })?.name === 'AbortError'
+                ? FRIENDLY_STORY_NOTICES.messageSavedWillResume
+                : err,
+              FRIENDLY_STORY_NOTICES.messageSavedWillResume
+            )
+          );
+        }
       }
     } finally {
       if (mountedRef.current) {
@@ -1838,6 +1977,71 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       }
       inFlightRef.current = false;
     }
+  };
+
+  const handleSend = async (overrideText?: string, isChoiceSelection = false) => {
+    const textToSend = (overrideText ?? input).trim();
+    if (!textToSend || inFlightRef.current || loadingInit) return;
+
+    if (!overrideText || input.trim() === textToSend) {
+      setInput('');
+    }
+
+    const baseMessages = [...messages];
+    const baseMaxSeq = baseMessages.reduce((acc, m) => Math.max(acc, m.sequence || 0), maxSequenceRef.current);
+    const nextUserSeq = baseMaxSeq + 1;
+    const now = Date.now();
+    const userMsgId = `msg_${nextUserSeq}_${now}`;
+    const requestId = `req_${nextUserSeq}_${now}`;
+    maxSequenceRef.current = nextUserSeq;
+
+    const optimisticUserMsg: ChatTurnMessage = {
+      id: userMsgId,
+      uid: user.uid,
+      conversationId: story.id,
+      role: 'user',
+      userText: textToSend,
+      requestId,
+      sequence: nextUserSeq,
+      localTimestamp: now,
+    };
+
+    // Always persist user's message BEFORE calling AI so no message is ever lost
+    const cleanBaseCount = baseMessages.filter((m) => !isPlaceholderStoryMessage(m)).length;
+    setMessages((prev) => [...prev, optimisticUserMsg]);
+    onLocalTurnSync?.({
+      story,
+      lastMessage: textToSend.slice(0, 1000),
+      lastSpeaker: 'You',
+      messageCount: cleanBaseCount + 1,
+      currentScene,
+      sceneIndex,
+      meters,
+      choicesMade,
+      storySummary,
+    });
+    setTimeout(() => scrollToBottom(true), 25);
+
+    enqueueCloudWrite(async () => {
+      await saveUserMessageBeforeAiInCloud({
+        uid: user.uid,
+        story,
+        conversationExists: baseMessages.length > 0,
+        userText: textToSend,
+        userSequence: nextUserSeq,
+        userMessageId: userMsgId,
+        requestId,
+        totalMessageCount: cleanBaseCount + 1,
+      });
+    });
+
+    await completePendingReplyForSavedUser({
+      textToSend,
+      isChoiceSelection,
+      priorMessages: baseMessages,
+      userSequence: nextUserSeq,
+      requestId,
+    });
   };
 
   // Fast-Forward (>>) auto-advance scene without user input
@@ -1859,46 +2063,14 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     const nextSeq = baseMaxSeq + 1;
     const now = Date.now();
     const storyMsgId = `msg_${nextSeq}_${now}`;
+    const requestId = `req_cont_${nextSeq}_${now}`;
     maxSequenceRef.current = nextSeq;
 
-    try {
-      const idToken = await getFreshIdToken(user);
-      const data = await requestStoryTurnStream(
-        idToken,
-        {
-          story: {
-            id: story.id,
-            title: story.title,
-            tagline: story.tagline,
-            about: story.about,
-            setting: story.setting,
-            tags: story.tags,
-            characters: effectiveCharacters,
-            possibleEndings: story.possibleEndings,
-            isYoursCompanion: isYours,
-          },
-          mode: 'continue',
-          language: preferredLanguage,
-          currentScene,
-          sceneIndex,
-          recentMessages: baseMessages.filter((m) => !isPlaceholderStoryMessage(m)).slice(-5).map((m) => ({
-            role: m.role,
-            userText: m.userText,
-            beats: m.beats,
-          })),
-          memories: memories.slice(-4).map((m) => ({ summary: m.summary, importance: m.importance })),
-          relationshipMeters: meters,
-        },
-        (liveBeats) => {
-          setStreamingBeats(liveBeats);
-          scrollDuringStreaming();
-        }
-      );
-
+    const commitContinueResult = (data: StoryTurnApiResponse, offlineLocalFallback = false) => {
       const nextCast = applyAutoGeneratedCharacters(data);
       const storyBeats = extractValidStoryBeats(data.beats, nextCast);
       if (storyBeats.length === 0) {
-        throw new Error('Characters are taking a moment to respond. Please tap Retry.');
+        throw new Error(FRIENDLY_STORY_NOTICES.messageSavedWillResume);
       }
 
       const deltaMap = new Map<string, number>();
@@ -1915,6 +2087,8 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
 
       const nextSceneStr = (data.newScene || currentScene).slice(0, 500);
       const nextSceneIdx = sceneIndex + 1;
+      const responseSource = data.responseSource || 'ai';
+      const providerUsed = data.providerUsed;
 
       const memoryToSave =
         data.newMemory?.shouldSave && data.newMemory.summary
@@ -1924,6 +2098,27 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
               charactersInvolved: data.newMemory.charactersInvolved || [],
             }
           : null;
+
+      const newMemRecord: StoryMemoryRecord | undefined = memoryToSave
+        ? {
+            id: `local_${now}`,
+            uid: user.uid,
+            storyId: story.id,
+            summary: memoryToSave.summary,
+            importance: memoryToSave.importance,
+            charactersInvolved: memoryToSave.charactersInvolved,
+          }
+        : undefined;
+
+      const nextSummary = updateCompactStorySummary({
+        currentScene: nextSceneStr,
+        sceneIndex: nextSceneIdx,
+        previousSummary: storySummary,
+        beats: storyBeats,
+        choicesMade,
+        memories: newMemRecord ? [...memories, newMemRecord] : memories,
+        meters: updatedMeters,
+      });
 
       const finalStoryMsg: ChatTurnMessage = {
         id: storyMsgId,
@@ -1938,6 +2133,9 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           emoji: m.emoji,
           value: m.value,
         })),
+        requestId,
+        responseSource,
+        providerUsed,
         sequence: nextSeq,
         localTimestamp: now,
       };
@@ -1947,7 +2145,10 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       setMeters(updatedMeters);
       setCurrentScene(nextSceneStr);
       setSceneIndex(nextSceneIdx);
+      setStorySummary(nextSummary);
       setActiveChoices(Array.isArray(data.storyChoices) ? data.storyChoices.slice(0, 3) : []);
+
+      updateContinuityBannerForTurn(responseSource, offlineLocalFallback);
 
       const triggeredEnding = data.endingTriggered?.trim() || '';
       if (triggeredEnding) {
@@ -1956,30 +2157,32 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
         setEndingReached('');
       }
 
-      const newMemRecord: StoryMemoryRecord | undefined = memoryToSave
-        ? {
-            id: `local_${now}`,
-            uid: user.uid,
-            storyId: story.id,
-            summary: memoryToSave.summary,
-            importance: memoryToSave.importance,
-            charactersInvolved: memoryToSave.charactersInvolved,
-          }
-        : undefined;
-
       if (newMemRecord) {
-        setMemories((prev) => [...prev, newMemRecord]);
+        setMemories((prev) => {
+          const norm = newMemRecord.summary.trim().toLowerCase();
+          if (prev.some((m) => m.summary.trim().toLowerCase() === norm)) return prev;
+          return [...prev, newMemRecord];
+        });
       }
 
-      const lastBeat = storyBeats[storyBeats.length - 1];
+      const fallbackSpeaker = nextCast[0]?.name || effectiveCharacters[0]?.name || 'Story';
+      const totalCountAfterContinue =
+        baseMessages.filter((m) => !isPlaceholderStoryMessage(m)).length + 1;
+      const preview = resolveConversationPreview({
+        role: 'story',
+        beats: storyBeats,
+        fallbackSpeaker,
+        fallbackText: nextSceneStr,
+      });
       onLocalTurnSync?.({
         story,
-        lastMessage: (lastBeat?.text || nextSceneStr).slice(0, 1000),
-        lastSpeaker: lastBeat?.speakerName || story.characters[0]?.name || 'Story',
-        messageCount: baseMessages.length + 1,
+        lastMessage: preview.lastMessage,
+        lastSpeaker: preview.lastSpeaker,
+        messageCount: totalCountAfterContinue,
         currentScene: nextSceneStr,
         sceneIndex: nextSceneIdx,
         meters: updatedMeters,
+        storySummary: nextSummary,
         endingReached: triggeredEnding || undefined,
         newMemory: newMemRecord,
       });
@@ -1993,26 +2196,97 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           storyBeats,
           storySequence: nextSeq,
           storyMessageId: storyMsgId,
-          totalMessageCount: baseMessages.length + 1,
+          totalMessageCount: totalCountAfterContinue,
           newScene: nextSceneStr,
           sceneIndex: nextSceneIdx,
           updatedMeters,
+          storySummary: nextSummary,
+          requestId,
+          responseSource,
+          providerUsed,
           endingTriggered: triggeredEnding || undefined,
+          fallbackSpeaker,
           newMemory: memoryToSave,
         });
       });
+    };
+
+    try {
+      const idToken = await getFreshIdToken(user);
+      const data = await requestStoryTurnStream(
+        idToken,
+        {
+          requestId,
+          story: buildPromptPayloadStory(),
+          mode: 'continue',
+          language: preferredLanguage,
+          currentScene,
+          sceneIndex,
+          storySummary,
+          choicesMade: choicesMade.slice(-4),
+          recentMessages: baseMessages
+            .filter((m) => !isPlaceholderStoryMessage(m))
+            .slice(-8)
+            .map((m) => ({
+              role: m.role,
+              userText: m.userText,
+              beats: m.beats,
+            })),
+          memories: memories.slice(-10).map((m) => ({ summary: m.summary, importance: m.importance })),
+          relationshipMeters: meters,
+        },
+        (liveBeats) => {
+          setStreamingBeats(liveBeats);
+          scrollDuringStreaming();
+        }
+      );
+
+      commitContinueResult(data, false);
     } catch (err) {
       const isUnmountAbort = !mountedRef.current && (err as { name?: string })?.name === 'AbortError';
       if (!isUnmountAbort) {
-        setRetryAction({ type: 'continue' });
-        setErrorBanner(
-          formatReadableError(
-            (err as { name?: string })?.name === 'AbortError'
-              ? 'Connection timed out. Please tap Retry.'
-              : err,
-            'Unable to advance story right now.'
-          )
-        );
+        if (fallbackStoryModeEnabled && !isHardBlockingStoryError(err)) {
+          const localFallback = generateFallbackStoryTurn({
+            story: {
+              id: story.id,
+              title: story.title,
+              tagline: story.tagline,
+              about: story.about,
+              setting: story.setting,
+              primaryCategory: story.primaryCategory,
+              tags: story.tags,
+              isYoursCompanion: isYours,
+              characters: effectiveCharacters,
+              possibleEndings: story.possibleEndings,
+            },
+            language: preferredLanguage,
+            currentScene,
+            sceneIndex,
+            mode: 'continue',
+            meters,
+            choicesMade,
+            storySummary,
+            recentMessages: baseMessages
+              .filter((m) => !isPlaceholderStoryMessage(m))
+              .slice(-10)
+              .map((m) => ({
+                role: m.role,
+                userText: m.userText,
+                beats: m.beats,
+              })),
+          });
+          commitContinueResult(localFallback, !navigator.onLine);
+        } else {
+          setRetryAction({ type: 'continue' });
+          setErrorBanner(
+            formatReadableError(
+              (err as { name?: string })?.name === 'AbortError'
+                ? FRIENDLY_STORY_NOTICES.messageSavedWillResume
+                : err,
+              FRIENDLY_STORY_NOTICES.storyModeContinuing
+            )
+          );
+        }
       }
     } finally {
       if (mountedRef.current) {
@@ -2061,55 +2335,31 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       baseMeters = story.relationshipMeters.map((m) => ({ ...m, value: m.initialValue }));
     }
 
+    const priorSummary = rebuildCompactStorySummaryFromMessages({
+      messages: priorMessages,
+      currentScene: priorScene,
+      sceneIndex: Math.max(0, sceneIndex - 1),
+      choicesMade,
+      memories,
+      meters: baseMeters,
+    });
+    const rejectedTexts = (targetStoryMsg.beats || [])
+      .map((b) => b?.text || '')
+      .filter(Boolean);
+
     setSending(true);
     setStreamingBeats([]);
     setTimeout(() => scrollToBottom(true), 25);
 
     const now = Date.now();
     const newMsgId = `msg_${targetStoryMsg.sequence}_${now}`;
+    const requestId = `req_regen_${targetStoryMsg.sequence}_${now}`;
 
-    try {
-      const idToken = await getFreshIdToken(user);
-      const data = await requestStoryTurnStream(
-        idToken,
-        {
-          story: {
-            id: story.id,
-            title: story.title,
-            tagline: story.tagline,
-            about: story.about,
-            setting: story.setting,
-            tags: story.tags,
-            characters: effectiveCharacters,
-            possibleEndings: story.possibleEndings,
-            isYoursCompanion: isYours,
-          },
-          mode: 'regenerate',
-          language: preferredLanguage,
-          currentScene: priorScene,
-          sceneIndex: Math.max(0, sceneIndex - 1),
-          recentMessages: priorMessages
-            .filter((m) => !isPlaceholderStoryMessage(m))
-            .slice(-5)
-            .map((m) => ({
-              role: m.role,
-              userText: m.userText,
-              beats: m.beats,
-            })),
-          memories: memories.slice(-4).map((m) => ({ summary: m.summary, importance: m.importance })),
-          relationshipMeters: baseMeters,
-          userMessage: prevUserMsg || undefined,
-        },
-        (liveBeats) => {
-          setStreamingBeats(liveBeats);
-          scrollDuringStreaming();
-        }
-      );
-
+    const commitRegenerateResult = (data: StoryTurnApiResponse, offlineLocalFallback = false) => {
       const nextCast = applyAutoGeneratedCharacters(data);
       const storyBeats = extractValidStoryBeats(data.beats, nextCast);
       if (storyBeats.length === 0) {
-        throw new Error('Characters are taking a moment to respond. Please tap Retry.');
+        throw new Error(FRIENDLY_STORY_NOTICES.messageSavedWillResume);
       }
 
       const deltaMap = new Map<string, number>();
@@ -2124,7 +2374,21 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
         return { ...m, value: nextVal };
       });
 
-      const nextSceneStr = (data.newScene || currentScene).slice(0, 500);
+      const nextSceneStr = (data.newScene || priorScene).slice(0, 500);
+      const responseSource = data.responseSource || 'ai';
+      const providerUsed = data.providerUsed;
+
+      const nextSummary = updateCompactStorySummary({
+        currentScene: nextSceneStr,
+        sceneIndex,
+        previousSummary: priorSummary,
+        userMessage: prevUserMsg || undefined,
+        beats: storyBeats,
+        choicesMade,
+        memories,
+        meters: updatedMeters,
+      });
+
       const replacedMsg: ChatTurnMessage = {
         id: newMsgId,
         uid: user.uid,
@@ -2138,6 +2402,9 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           emoji: m.emoji,
           value: m.value,
         })),
+        requestId,
+        responseSource,
+        providerUsed,
         sequence: targetStoryMsg.sequence,
         localTimestamp: now,
       };
@@ -2148,9 +2415,11 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       );
       setMeters(updatedMeters);
       setCurrentScene(nextSceneStr);
+      setStorySummary(nextSummary);
       if (Array.isArray(data.storyChoices)) {
         setActiveChoices(data.storyChoices.slice(0, 3));
       }
+      updateContinuityBannerForTurn(responseSource, offlineLocalFallback);
       const triggeredEnding = data.endingTriggered?.trim() || '';
       if (triggeredEnding) {
         setEndingReached(triggeredEnding);
@@ -2158,15 +2427,23 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
         setEndingReached('');
       }
 
-      const lastBeat = storyBeats[storyBeats.length - 1];
+      const fallbackSpeaker = nextCast[0]?.name || effectiveCharacters[0]?.name || 'Story';
+      const totalCountAfterRegen = baseMessages.filter((m) => !isPlaceholderStoryMessage(m)).length;
+      const preview = resolveConversationPreview({
+        role: 'story',
+        beats: storyBeats,
+        fallbackSpeaker,
+        fallbackText: nextSceneStr,
+      });
       onLocalTurnSync?.({
         story,
-        lastMessage: (lastBeat?.text || nextSceneStr).slice(0, 1000),
-        lastSpeaker: lastBeat?.speakerName || story.characters[0]?.name || 'Story',
-        messageCount: baseMessages.length,
+        lastMessage: preview.lastMessage,
+        lastSpeaker: preview.lastSpeaker,
+        messageCount: totalCountAfterRegen,
         currentScene: nextSceneStr,
         sceneIndex,
         meters: updatedMeters,
+        storySummary: nextSummary,
         endingReached: triggeredEnding || undefined,
       });
 
@@ -2179,26 +2456,101 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           oldMessageId: targetStoryMsg.id,
           storyMessageId: newMsgId,
           storySequence: targetStoryMsg.sequence,
-          totalMessageCount: baseMessages.length,
+          totalMessageCount: totalCountAfterRegen,
           storyBeats,
           newScene: nextSceneStr,
           sceneIndex,
           updatedMeters,
+          storySummary: nextSummary,
+          requestId,
+          responseSource,
+          providerUsed,
           endingTriggered: triggeredEnding || undefined,
+          fallbackSpeaker,
         });
       });
+    };
+
+    try {
+      const idToken = await getFreshIdToken(user);
+      const data = await requestStoryTurnStream(
+        idToken,
+        {
+          requestId,
+          story: buildPromptPayloadStory(),
+          mode: 'regenerate',
+          language: preferredLanguage,
+          currentScene: priorScene,
+          sceneIndex: Math.max(0, sceneIndex - 1),
+          storySummary: priorSummary,
+          choicesMade: choicesMade.slice(-4),
+          recentMessages: priorMessages
+            .filter((m) => !isPlaceholderStoryMessage(m))
+            .slice(-8)
+            .map((m) => ({
+              role: m.role,
+              userText: m.userText,
+              beats: m.beats,
+            })),
+          memories: memories.slice(-10).map((m) => ({ summary: m.summary, importance: m.importance })),
+          relationshipMeters: baseMeters,
+          userMessage: prevUserMsg || undefined,
+          excludeTexts: rejectedTexts,
+        },
+        (liveBeats) => {
+          setStreamingBeats(liveBeats);
+          scrollDuringStreaming();
+        }
+      );
+
+      commitRegenerateResult(data, false);
     } catch (err) {
       const isUnmountAbort = !mountedRef.current && (err as { name?: string })?.name === 'AbortError';
       if (!isUnmountAbort) {
-        setRetryAction({ type: 'regenerate' });
-        setErrorBanner(
-          formatReadableError(
-            (err as { name?: string })?.name === 'AbortError'
-              ? 'Connection timed out. Please tap Retry.'
-              : err,
-            'Unable to regenerate response right now.'
-          )
-        );
+        if (fallbackStoryModeEnabled && !isHardBlockingStoryError(err)) {
+          const localFallback = generateFallbackStoryTurn({
+            story: {
+              id: story.id,
+              title: story.title,
+              tagline: story.tagline,
+              about: story.about,
+              setting: story.setting,
+              primaryCategory: story.primaryCategory,
+              tags: story.tags,
+              isYoursCompanion: isYours,
+              characters: effectiveCharacters,
+              possibleEndings: story.possibleEndings,
+            },
+            language: preferredLanguage,
+            currentScene: priorScene,
+            sceneIndex: Math.max(0, sceneIndex - 1),
+            userMessage: prevUserMsg || undefined,
+            mode: 'regenerate',
+            meters: baseMeters,
+            choicesMade,
+            storySummary: priorSummary,
+            recentMessages: priorMessages
+              .filter((m) => !isPlaceholderStoryMessage(m))
+              .slice(-10)
+              .map((m) => ({
+                role: m.role,
+                userText: m.userText,
+                beats: m.beats,
+              })),
+            excludeTexts: rejectedTexts,
+          });
+          commitRegenerateResult(localFallback, !navigator.onLine);
+        } else {
+          setRetryAction({ type: 'regenerate' });
+          setErrorBanner(
+            formatReadableError(
+              (err as { name?: string })?.name === 'AbortError'
+                ? FRIENDLY_STORY_NOTICES.messageSavedWillResume
+                : err,
+              FRIENDLY_STORY_NOTICES.storyModeContinuing
+            )
+          );
+        }
       }
     } finally {
       if (mountedRef.current) {
@@ -2215,6 +2567,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     inFlightRef.current = true;
     setMsgMenuOpen(false);
     setErrorBanner(null);
+    setRetryAction(null);
 
     const snapshotMessages = [...messages];
     const lastMsg = snapshotMessages[snapshotMessages.length - 1];
@@ -2236,10 +2589,20 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       return;
     }
 
+    const removedUserMsg = snapshotMessages
+      .slice(sliceEnd)
+      .find((m) => m.role === 'user' && m.userText);
+    const restoredChoicesMade =
+      removedUserMsg?.userText &&
+      choicesMade.length > 0 &&
+      choicesMade[choicesMade.length - 1] === removedUserMsg.userText
+        ? choicesMade.slice(0, -1)
+        : choicesMade;
+
     const prevLast = remaining[remaining.length - 1];
     const prevStory = [...remaining].reverse().find((m) => m.role === 'story');
     const restoredScene = prevStory?.sceneSummary || story.openingScene;
-    const restoredSceneIdx = Math.max(0, sceneIndex - 1);
+    const restoredSceneIdx = lastMsg.role === 'story' ? Math.max(0, sceneIndex - 1) : sceneIndex;
     const restoredMeters =
       prevStory?.metersSnapshot && prevStory.metersSnapshot.length > 0
         ? meters.map((m) => {
@@ -2248,11 +2611,22 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           })
         : story.relationshipMeters.map((m) => ({ ...m, value: m.initialValue }));
 
+    const restoredSummary = rebuildCompactStorySummaryFromMessages({
+      messages: remaining,
+      currentScene: restoredScene,
+      sceneIndex: restoredSceneIdx,
+      choicesMade: restoredChoicesMade,
+      memories,
+      meters: restoredMeters,
+    });
+
     // Instant UI rewind
     setMessages(remaining);
     setCurrentScene(restoredScene);
     setSceneIndex(restoredSceneIdx);
     setMeters(restoredMeters);
+    setChoicesMade(restoredChoicesMade);
+    setStorySummary(restoredSummary);
     setEndingReached('');
     if (remaining.length === 1) {
       setActiveChoices(story.initialChoices[preferredLanguage] || story.initialChoices.hinglish);
@@ -2260,18 +2634,25 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       setActiveChoices([]);
     }
 
-    const lastBeat = prevLast.beats?.[prevLast.beats.length - 1];
+    const fallbackSpeaker = effectiveCharacters[0]?.name || 'Story';
+    const preview = resolveConversationPreview({
+      role: prevLast.role,
+      userText: prevLast.userText,
+      beats: prevLast.beats,
+      fallbackSpeaker,
+      fallbackText: restoredScene,
+    });
     onLocalTurnSync?.({
       story,
-      lastMessage: (prevLast.userText || lastBeat?.text || restoredScene).slice(0, 1000),
-      lastSpeaker:
-        prevLast.role === 'user'
-          ? 'You'
-          : lastBeat?.speakerName || story.characters[0]?.name || 'Story',
+      lastMessage: preview.lastMessage,
+      lastSpeaker: preview.lastSpeaker,
       messageCount: remaining.length,
       currentScene: restoredScene,
       sceneIndex: restoredSceneIdx,
       meters: restoredMeters,
+      choicesMade: restoredChoicesMade,
+      storySummary: restoredSummary,
+      endingReached: undefined,
     });
 
     inFlightRef.current = false;
@@ -2286,6 +2667,9 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
         restoredScene,
         restoredSceneIndex: restoredSceneIdx,
         restoredMeters,
+        restoredChoicesMade,
+        restoredStorySummary: restoredSummary,
+        fallbackSpeaker,
       });
     });
   };
@@ -2351,13 +2735,14 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
           Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({
-          story: { id: story.id, title: story.title, isYoursCompanion: isYours },
+          story: { id: story.id, title: story.title, characters: effectiveCharacters.slice(0, 2), isYoursCompanion: isYours },
           language: preferredLanguage,
           currentScene,
+          sceneIndex,
           relationshipMeters: meters,
           recentMessages: messages
             .filter((m) => !isPlaceholderStoryMessage(m))
-            .slice(-4)
+            .slice(-3)
             .map((m) => ({
               role: m.role,
               userText: m.userText,
@@ -2368,9 +2753,17 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       });
       const data = (await resp.json()) as { suggestions?: string[]; error?: string };
       if (!resp.ok) {
-        throw new Error(data.error || 'Could not generate suggestions.');
+        throw new Error(data.error || 'fallback');
       }
-      const list = Array.isArray(data.suggestions) ? data.suggestions : [];
+      const list = Array.isArray(data.suggestions) && data.suggestions.length > 0
+        ? data.suggestions
+        : generateFallbackSuggestions({
+            story: { id: story.id, title: story.title, characters: effectiveCharacters, isYoursCompanion: isYours },
+            language: preferredLanguage,
+            sceneIndex,
+            currentScene,
+            recentMessages: messages.filter((m) => !isPlaceholderStoryMessage(m)).slice(-4),
+          });
       if (list.length > 0) {
         if (suggestionsCacheRef.current.size > 40) {
           suggestionsCacheRef.current.clear();
@@ -2380,12 +2773,14 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       setSuggestions(list);
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError' && !timedOut) return;
-      setSuggestionsOpen(false);
-      setErrorBanner(
-        timedOut
-          ? 'Suggestions took too long. Tap the lightbulb to try again.'
-          : formatReadableError(err, 'Unable to fetch AI reply ideas.')
-      );
+      const localList = generateFallbackSuggestions({
+        story: { id: story.id, title: story.title, characters: effectiveCharacters, isYoursCompanion: isYours },
+        language: preferredLanguage,
+        sceneIndex,
+        currentScene,
+        recentMessages: messages.filter((m) => !isPlaceholderStoryMessage(m)).slice(-4),
+      });
+      setSuggestions(localList);
     } finally {
       clearTimeout(timeoutId);
       if (mountedRef.current && suggestionsAbortRef.current === controller) {
@@ -2482,14 +2877,34 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     try {
       await cloudWriteQueueRef.current;
       const fresh = await restartStoryInCloud(user.uid, story, preferredLanguage);
+      maxSequenceRef.current = 0;
+      continuityNoticeShownRef.current = false;
+      setSessionExtraChars([]);
+      setAutoJoinedNotice(null);
       setMessages([fresh.initialMessage]);
       setMeters(fresh.meters);
       setCurrentScene(fresh.progress.currentScene);
       setSceneIndex(0);
       setChoicesMade([]);
+      setStorySummary('');
+      setContinuityBanner(null);
+      setRetryAction(null);
       setEndingReached('');
       setMemories([]);
       setActiveChoices(story.initialChoices[preferredLanguage] || story.initialChoices.hinglish);
+      onLocalTurnSync?.({
+        story,
+        lastMessage: fresh.conversation.lastMessage,
+        lastSpeaker: fresh.conversation.lastSpeaker || effectiveCharacters[0]?.name || 'Story',
+        messageCount: 1,
+        currentScene: fresh.progress.currentScene,
+        sceneIndex: 0,
+        meters: fresh.meters,
+        choicesMade: [],
+        storySummary: '',
+        endingReached: undefined,
+        clearMemories: true,
+      });
       await onDataUpdated();
       setTimeout(() => {
         scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2951,14 +3366,17 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                   onClick={() => {
                     setEndingReached('');
                     const lastMsg = messages[messages.length - 1];
-                    const lastBeat = lastMsg?.beats?.[lastMsg.beats.length - 1];
+                    const preview = resolveConversationPreview({
+                      role: lastMsg?.role,
+                      userText: lastMsg?.userText,
+                      beats: lastMsg?.beats,
+                      fallbackSpeaker: effectiveCharacters[0]?.name || 'Story',
+                      fallbackText: currentScene,
+                    });
                     onLocalTurnSync?.({
                       story,
-                      lastMessage: (lastMsg?.userText || lastBeat?.text || currentScene).slice(0, 1000),
-                      lastSpeaker:
-                        lastMsg?.role === 'user'
-                          ? 'You'
-                          : lastBeat?.speakerName || effectiveCharacters[0]?.name || 'Story',
+                      lastMessage: preview.lastMessage,
+                      lastSpeaker: preview.lastSpeaker,
                       messageCount: messages.length,
                       currentScene,
                       sceneIndex,
@@ -3184,6 +3602,20 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
               </button>
             </div>
           )}
+          {continuityBanner && (
+            <div className="rounded-xl bg-white/[0.05] border border-white/15 px-3 py-2 text-[11.5px] text-zinc-200 flex items-center justify-between gap-2">
+              <span className="flex-1 leading-snug">{continuityBanner}</span>
+              <button
+                type="button"
+                aria-label="Dismiss continuity notice"
+                onClick={() => setContinuityBanner(null)}
+                className="p-0.5 text-zinc-400 hover:text-white shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {errorBanner && (
             <div className="rounded-xl bg-red-500/15 border border-red-500/30 px-3 py-2 text-[11.5px] text-red-100 flex items-center justify-between gap-2">
               <span className="flex-1 leading-snug">{errorBanner}</span>
@@ -3194,8 +3626,22 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                     const pending = retryAction;
                     setRetryAction(null);
                     setErrorBanner(null);
-                    if (pending.type === 'send') {
-                      void handleSend(pending.text, pending.isChoice);
+                    if (pending.type === 'complete_pending') {
+                      const priorIdx = messages.findIndex(
+                        (m) => m.role === 'user' && m.sequence === pending.userSequence
+                      );
+                      const rawPrior =
+                        priorIdx >= 0
+                          ? messages.slice(0, priorIdx)
+                          : messages.filter((m) => (m.sequence ?? 0) < pending.userSequence);
+                      const priorMsgs = rawPrior.filter((m) => !isPlaceholderStoryMessage(m));
+                      void completePendingReplyForSavedUser({
+                        textToSend: pending.text,
+                        isChoiceSelection: pending.isChoice,
+                        priorMessages: priorMsgs,
+                        userSequence: pending.userSequence,
+                        requestId: pending.requestId || `req_retry_${pending.userSequence}_${Date.now()}`,
+                      });
                     } else if (pending.type === 'continue') {
                       void handleContinueScene();
                     } else if (pending.type === 'regenerate') {

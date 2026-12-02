@@ -44,6 +44,7 @@ import type {
   StoryProgressRecord,
   UserProfileRecord,
 } from '../types/story';
+import { resolveConversationPreview } from './storyContinuity';
 
 export enum OperationType {
   CREATE = 'create',
@@ -199,11 +200,20 @@ async function getDocsResilient(
     if (!isOfflineOrUnavailableError(err)) {
       throw err;
     }
+    await new Promise((r) => setTimeout(r, 450));
     try {
-      const cached = await getDocsFromCache(q);
-      return { snap: cached, offline: true };
-    } catch {
-      return { snap: null, offline: true };
+      const retrySnap = await getDocs(q);
+      return { snap: retrySnap, offline: false };
+    } catch (retryErr) {
+      if (!isOfflineOrUnavailableError(retryErr)) {
+        throw retryErr;
+      }
+      try {
+        const cached = await getDocsFromCache(q);
+        return { snap: cached, offline: true };
+      } catch {
+        return { snap: null, offline: true };
+      }
     }
   }
 }
@@ -419,8 +429,8 @@ export async function restoreAllUserCloudData(user: User): Promise<RestoredCloud
   if (convRes.snap) {
     conversations = convRes.snap.docs.map((d) => d.data() as ConversationSummary);
     conversations.sort((a, b) => {
-      const ta = toMillis(a.updatedAt);
-      const tb = toMillis(b.updatedAt);
+      const ta = toMillis(a.updatedAt) || a.localUpdatedAt || 0;
+      const tb = toMillis(b.updatedAt) || b.localUpdatedAt || 0;
       return tb - ta;
     });
   }
@@ -433,8 +443,20 @@ export async function restoreAllUserCloudData(user: User): Promise<RestoredCloud
   }
 
   if (memRes.snap) {
-    memRes.snap.docs.forEach((d) => {
-      const data = { ...(d.data() as StoryMemoryRecord), id: d.id };
+    const seenByStory = new Map<string, Set<string>>();
+    const allMems = memRes.snap.docs
+      .map((d) => ({ ...(d.data() as StoryMemoryRecord), id: d.id }))
+      .sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
+    allMems.forEach((data) => {
+      const norm = (data.summary || '').trim().toLowerCase();
+      if (!norm) return;
+      let seen = seenByStory.get(data.storyId);
+      if (!seen) {
+        seen = new Set<string>();
+        seenByStory.set(data.storyId, seen);
+      }
+      if (seen.has(norm)) return;
+      seen.add(norm);
       if (!memoriesMap[data.storyId]) memoriesMap[data.storyId] = [];
       memoriesMap[data.storyId].push(data);
     });
@@ -612,9 +634,12 @@ export function buildInitialStorySessionData(
     value: m.initialValue,
   }));
   const openingBeats = story.openingBeats[language] || story.openingBeats.hinglish;
-  const lastBeat = openingBeats[openingBeats.length - 1];
-  const lastSpeaker = lastBeat?.speakerName || story.characters[0]?.name || 'Narrator';
-  const lastPreview = (lastBeat?.text || story.tagline).slice(0, 1000);
+  const { lastMessage: lastPreview, lastSpeaker } = resolveConversationPreview({
+    role: 'story',
+    beats: openingBeats,
+    fallbackSpeaker: story.characters[0]?.name || 'Story',
+    fallbackText: story.tagline,
+  });
   const now = Date.now();
 
   return {
@@ -728,6 +753,259 @@ export async function initializeStorySessionInCloud(
   }
 }
 
+export async function saveUserMessageBeforeAiInCloud(params: {
+  uid: string;
+  story: StoryDefinition;
+  conversationExists: boolean;
+  userText: string;
+  userSequence: number;
+  userMessageId?: string;
+  requestId?: string;
+  totalMessageCount?: number;
+}): Promise<ChatTurnMessage> {
+  const { uid, story, userText, userSequence, requestId } = params;
+  const conversationId = story.id;
+  const path = `users/${uid}/conversations/${conversationId}/messages`;
+
+  try {
+    const now = Date.now();
+    const userMsgId = params.userMessageId || `msg_${userSequence}_${now}`;
+    const safeText = userText.slice(0, 4000);
+    const resolvedCount =
+      typeof params.totalMessageCount === 'number' ? params.totalMessageCount : userSequence + 1;
+
+    const convRef = doc(db, 'users', uid, 'conversations', conversationId);
+    const userMsgPayload = {
+      uid,
+      conversationId,
+      role: 'user' as const,
+      userText: safeText,
+      ...(requestId ? { requestId: requestId.slice(0, 128) } : {}),
+      sequence: userSequence,
+      createdAt: serverTimestamp(),
+    };
+
+    const runCommit = async (convExists: boolean) => {
+      const batch = writeBatch(db);
+      if (convExists) {
+        batch.update(convRef, {
+          lastMessage: safeText.slice(0, 1000),
+          lastSpeaker: 'You',
+          messageCount: resolvedCount,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(convRef, {
+          uid,
+          conversationId,
+          storyId: story.id,
+          storyTitle: story.title.slice(0, 140),
+          coverImage: story.coverImage.slice(0, 512),
+          lastMessage: safeText.slice(0, 1000),
+          lastSpeaker: 'You',
+          messageCount: resolvedCount,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batch.set(
+        doc(db, 'users', uid, 'conversations', conversationId, 'messages', userMsgId),
+        userMsgPayload
+      );
+      await batch.commit();
+    };
+
+    try {
+      await runCommit(params.conversationExists);
+    } catch (err) {
+      if (!isNotFoundError(err)) throw err;
+      const snap = await getDocResilient(convRef).then((r) => r.snap);
+      await runCommit(Boolean(snap?.exists()));
+    }
+
+    return { ...userMsgPayload, id: userMsgId, localTimestamp: now };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function attachStoryReplyToTurnInCloud(params: {
+  uid: string;
+  story: StoryDefinition;
+  conversationExists: boolean;
+  storySequence: number;
+  storyMessageId?: string;
+  storyBeats: StoryBeat[];
+  newScene: string;
+  sceneIndex: number;
+  updatedMeters: RelationshipMeterValue[];
+  choicesMade: string[];
+  storySummary?: string;
+  totalMessageCount?: number;
+  requestId?: string;
+  responseSource?: 'ai' | 'fallback';
+  providerUsed?: string;
+  endingTriggered?: string;
+  fallbackSpeaker?: string;
+  newMemory?: { summary: string; importance: number; charactersInvolved?: string[] } | null;
+}): Promise<ChatTurnMessage> {
+  const {
+    uid,
+    story,
+    storySequence,
+    storyBeats,
+    newScene,
+    sceneIndex,
+    updatedMeters,
+    choicesMade,
+    storySummary,
+    requestId,
+    responseSource,
+    providerUsed,
+    endingTriggered,
+    fallbackSpeaker,
+    newMemory,
+  } = params;
+  const conversationId = story.id;
+  const path = `users/${uid}/conversations/${conversationId}/messages`;
+
+  try {
+    const now = Date.now();
+    const storyMsgId = params.storyMessageId || `msg_${storySequence}_${now}`;
+    const safeScene = (newScene || story.openingScene || 'Scene continues').slice(0, 500);
+    const { lastMessage: lastPreview, lastSpeaker } = resolveConversationPreview({
+      role: 'story',
+      beats: storyBeats,
+      fallbackSpeaker: fallbackSpeaker || story.characters[0]?.name || 'Story',
+      fallbackText: safeScene,
+    });
+
+    const convRef = doc(db, 'users', uid, 'conversations', conversationId);
+    const progRef = doc(db, 'users', uid, 'storyProgress', story.id);
+    const relRef = doc(db, 'users', uid, 'relationships', story.id);
+
+    const storyMsgPayload = {
+      uid,
+      conversationId,
+      role: 'story' as const,
+      sceneSummary: safeScene,
+      beats: storyBeats.slice(0, 12),
+      metersSnapshot: updatedMeters.map((m) => ({
+        id: m.id,
+        label: m.label,
+        emoji: m.emoji,
+        value: m.value,
+      })),
+      ...(requestId ? { requestId: requestId.slice(0, 128) } : {}),
+      ...(responseSource ? { responseSource } : {}),
+      ...(providerUsed ? { providerUsed: providerUsed.slice(0, 40) } : {}),
+      sequence: storySequence,
+      createdAt: serverTimestamp(),
+    };
+
+    const progFields: Record<string, unknown> = {
+      currentScene: safeScene,
+      sceneIndex,
+      status: endingTriggered ? 'completed' : 'active',
+      endingReached: endingTriggered ? endingTriggered.slice(0, 200) : '',
+      choicesMade: choicesMade.slice(-50),
+      ...(typeof storySummary === 'string' && storySummary.trim()
+        ? { storySummary: storySummary.trim().slice(0, 600) }
+        : {}),
+      savedCharacterIds: story.characters.map((c) => c.id).slice(0, 30),
+      updatedAt: serverTimestamp(),
+    };
+
+    const memId =
+      newMemory && newMemory.summary
+        ? `mem_${story.id}_${now}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128)
+        : '';
+
+    const resolvedCount =
+      typeof params.totalMessageCount === 'number' ? params.totalMessageCount : storySequence + 1;
+
+    await commitStoryBatchWithRecovery(
+      { convRef, progRef, relRef },
+      {
+        convExists: params.conversationExists,
+        progExists: params.conversationExists,
+        relExists: params.conversationExists,
+      },
+      ({ convExists, progExists, relExists }) => {
+        const batch = writeBatch(db);
+        if (convExists) {
+          batch.update(convRef, {
+            lastMessage: lastPreview,
+            lastSpeaker: lastSpeaker.slice(0, 100),
+            messageCount: resolvedCount,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(convRef, {
+            uid,
+            conversationId,
+            storyId: story.id,
+            storyTitle: story.title.slice(0, 140),
+            coverImage: story.coverImage.slice(0, 512),
+            lastMessage: lastPreview,
+            lastSpeaker: lastSpeaker.slice(0, 100),
+            messageCount: resolvedCount,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        batch.set(
+          doc(db, 'users', uid, 'conversations', conversationId, 'messages', storyMsgId),
+          storyMsgPayload
+        );
+
+        if (progExists) {
+          batch.update(progRef, progFields);
+        } else {
+          batch.set(progRef, {
+            uid,
+            storyId: story.id,
+            ...progFields,
+            startedAt: serverTimestamp(),
+          });
+        }
+
+        if (relExists) {
+          batch.update(relRef, {
+            meters: updatedMeters,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(relRef, {
+            uid,
+            storyId: story.id,
+            meters: updatedMeters,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (memId && newMemory?.summary) {
+          batch.set(doc(db, 'users', uid, 'memories', memId), {
+            uid,
+            storyId: story.id,
+            summary: newMemory.summary.slice(0, 600),
+            importance: Math.min(10, Math.max(1, Math.round(newMemory.importance || 6))),
+            charactersInvolved: (newMemory.charactersInvolved || []).slice(0, 10),
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        return batch;
+      }
+    );
+
+    return { ...storyMsgPayload, id: storyMsgId, localTimestamp: now };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 export async function saveTurnToCloud(params: {
   uid: string;
   story: StoryDefinition;
@@ -741,6 +1019,10 @@ export async function saveTurnToCloud(params: {
   sceneIndex: number;
   updatedMeters: RelationshipMeterValue[];
   choicesMade: string[];
+  storySummary?: string;
+  requestId?: string;
+  responseSource?: 'ai' | 'fallback';
+  providerUsed?: string;
   totalMessageCount?: number;
   endingTriggered?: string;
   newMemory?: { summary: string; importance: number; charactersInvolved?: string[] } | null;
@@ -755,6 +1037,10 @@ export async function saveTurnToCloud(params: {
     sceneIndex,
     updatedMeters,
     choicesMade,
+    storySummary,
+    requestId,
+    responseSource,
+    providerUsed,
     endingTriggered,
     newMemory,
   } = params;
@@ -768,9 +1054,12 @@ export async function saveTurnToCloud(params: {
     const storyMsgId = params.storyMessageId || `msg_${storySeq}_${now + 1}`;
     const safeScene = (newScene || story.openingScene || 'Scene continues').slice(0, 500);
 
-    const lastBeat = storyBeats[storyBeats.length - 1];
-    const lastSpeaker = lastBeat?.speakerName || story.characters[0]?.name || 'Story';
-    const lastPreview = (lastBeat?.text || safeScene).slice(0, 1000);
+    const { lastMessage: lastPreview, lastSpeaker } = resolveConversationPreview({
+      role: 'story',
+      beats: storyBeats,
+      fallbackSpeaker: story.characters[0]?.name || 'Story',
+      fallbackText: safeScene,
+    });
 
     const convRef = doc(db, 'users', uid, 'conversations', conversationId);
     const progRef = doc(db, 'users', uid, 'storyProgress', story.id);
@@ -781,6 +1070,7 @@ export async function saveTurnToCloud(params: {
       conversationId,
       role: 'user' as const,
       userText: userText.slice(0, 4000),
+      ...(requestId ? { requestId: requestId.slice(0, 128) } : {}),
       sequence: userSequence,
       createdAt: serverTimestamp(),
     };
@@ -797,6 +1087,9 @@ export async function saveTurnToCloud(params: {
         emoji: m.emoji,
         value: m.value,
       })),
+      ...(requestId ? { requestId: requestId.slice(0, 128) } : {}),
+      ...(responseSource ? { responseSource } : {}),
+      ...(providerUsed ? { providerUsed: providerUsed.slice(0, 40) } : {}),
       sequence: storySeq,
       createdAt: serverTimestamp(),
     };
@@ -807,6 +1100,9 @@ export async function saveTurnToCloud(params: {
       status: endingTriggered ? 'completed' : 'active',
       endingReached: endingTriggered ? endingTriggered.slice(0, 200) : '',
       choicesMade: choicesMade.slice(-50),
+      ...(typeof storySummary === 'string' && storySummary.trim()
+        ? { storySummary: storySummary.trim().slice(0, 600) }
+        : {}),
       savedCharacterIds: story.characters.map((c) => c.id).slice(0, 30),
       updatedAt: serverTimestamp(),
     };
@@ -918,7 +1214,12 @@ export async function saveStoryContinueToCloud(params: {
   newScene: string;
   sceneIndex: number;
   updatedMeters: RelationshipMeterValue[];
+  storySummary?: string;
+  requestId?: string;
+  responseSource?: 'ai' | 'fallback';
+  providerUsed?: string;
   endingTriggered?: string;
+  fallbackSpeaker?: string;
   newMemory?: { summary: string; importance: number; charactersInvolved?: string[] } | null;
 }): Promise<ChatTurnMessage> {
   const {
@@ -930,7 +1231,12 @@ export async function saveStoryContinueToCloud(params: {
     newScene,
     sceneIndex,
     updatedMeters,
+    storySummary,
+    requestId,
+    responseSource,
+    providerUsed,
     endingTriggered,
+    fallbackSpeaker,
     newMemory,
   } = params;
   const conversationId = story.id;
@@ -940,9 +1246,12 @@ export async function saveStoryContinueToCloud(params: {
     const now = Date.now();
     const storyMsgId = params.storyMessageId || `msg_${storySequence}_${now}`;
     const safeScene = (newScene || story.openingScene || 'Scene continues').slice(0, 500);
-    const lastBeat = storyBeats[storyBeats.length - 1];
-    const lastSpeaker = lastBeat?.speakerName || story.characters[0]?.name || 'Story';
-    const lastPreview = (lastBeat?.text || safeScene).slice(0, 1000);
+    const { lastMessage: lastPreview, lastSpeaker } = resolveConversationPreview({
+      role: 'story',
+      beats: storyBeats,
+      fallbackSpeaker: fallbackSpeaker || story.characters[0]?.name || 'Story',
+      fallbackText: safeScene,
+    });
 
     const convRef = doc(db, 'users', uid, 'conversations', conversationId);
     const progRef = doc(db, 'users', uid, 'storyProgress', story.id);
@@ -960,6 +1269,9 @@ export async function saveStoryContinueToCloud(params: {
         emoji: m.emoji,
         value: m.value,
       })),
+      ...(requestId ? { requestId: requestId.slice(0, 128) } : {}),
+      ...(responseSource ? { responseSource } : {}),
+      ...(providerUsed ? { providerUsed: providerUsed.slice(0, 40) } : {}),
       sequence: storySequence,
       createdAt: serverTimestamp(),
     };
@@ -969,6 +1281,9 @@ export async function saveStoryContinueToCloud(params: {
       sceneIndex,
       status: endingTriggered ? 'completed' : 'active',
       endingReached: endingTriggered ? endingTriggered.slice(0, 200) : '',
+      ...(typeof storySummary === 'string' && storySummary.trim()
+        ? { storySummary: storySummary.trim().slice(0, 600) }
+        : {}),
       updatedAt: serverTimestamp(),
     };
 
@@ -1069,7 +1384,12 @@ export async function replaceLatestStoryMessageInCloud(params: {
   newScene: string;
   sceneIndex: number;
   updatedMeters: RelationshipMeterValue[];
+  storySummary?: string;
+  requestId?: string;
+  responseSource?: 'ai' | 'fallback';
+  providerUsed?: string;
   endingTriggered?: string;
+  fallbackSpeaker?: string;
 }): Promise<ChatTurnMessage> {
   const {
     uid,
@@ -1081,7 +1401,12 @@ export async function replaceLatestStoryMessageInCloud(params: {
     newScene,
     sceneIndex,
     updatedMeters,
+    storySummary,
+    requestId,
+    responseSource,
+    providerUsed,
     endingTriggered,
+    fallbackSpeaker,
   } = params;
   const conversationId = story.id;
   const path = `users/${uid}/conversations/${conversationId}/messages`;
@@ -1090,9 +1415,12 @@ export async function replaceLatestStoryMessageInCloud(params: {
     const now = Date.now();
     const newMsgId = params.storyMessageId || `msg_${storySequence}_${now}`;
     const safeScene = (newScene || story.openingScene || 'Scene continues').slice(0, 500);
-    const lastBeat = storyBeats[storyBeats.length - 1];
-    const lastSpeaker = lastBeat?.speakerName || story.characters[0]?.name || 'Story';
-    const lastPreview = (lastBeat?.text || safeScene).slice(0, 1000);
+    const { lastMessage: lastPreview, lastSpeaker } = resolveConversationPreview({
+      role: 'story',
+      beats: storyBeats,
+      fallbackSpeaker: fallbackSpeaker || story.characters[0]?.name || 'Story',
+      fallbackText: safeScene,
+    });
 
     const convRef = doc(db, 'users', uid, 'conversations', conversationId);
     const progRef = doc(db, 'users', uid, 'storyProgress', story.id);
@@ -1110,6 +1438,9 @@ export async function replaceLatestStoryMessageInCloud(params: {
         emoji: m.emoji,
         value: m.value,
       })),
+      ...(requestId ? { requestId: requestId.slice(0, 128) } : {}),
+      ...(responseSource ? { responseSource } : {}),
+      ...(providerUsed ? { providerUsed: providerUsed.slice(0, 40) } : {}),
       sequence: storySequence,
       createdAt: serverTimestamp(),
     };
@@ -1119,6 +1450,9 @@ export async function replaceLatestStoryMessageInCloud(params: {
       sceneIndex,
       status: endingTriggered ? 'completed' : 'active',
       endingReached: endingTriggered ? endingTriggered.slice(0, 200) : '',
+      ...(typeof storySummary === 'string' && storySummary.trim()
+        ? { storySummary: storySummary.trim().slice(0, 600) }
+        : {}),
       updatedAt: serverTimestamp(),
     };
 
@@ -1207,6 +1541,9 @@ export async function rewindLastTurnInCloud(params: {
   restoredScene: string;
   restoredSceneIndex: number;
   restoredMeters: RelationshipMeterValue[];
+  restoredChoicesMade?: string[];
+  restoredStorySummary?: string;
+  fallbackSpeaker?: string;
 }): Promise<void> {
   const {
     uid,
@@ -1217,22 +1554,22 @@ export async function rewindLastTurnInCloud(params: {
     restoredScene,
     restoredSceneIndex,
     restoredMeters,
+    restoredChoicesMade,
+    restoredStorySummary,
+    fallbackSpeaker,
   } = params;
   const conversationId = story.id;
   const path = `users/${uid}/conversations/${conversationId}/messages`;
 
   try {
     const safeScene = (restoredScene || story.openingScene || 'Scene continues').slice(0, 500);
-    const lastBeat = remainingLastMessage?.beats?.[remainingLastMessage.beats.length - 1];
-    const lastSpeaker =
-      remainingLastMessage?.role === 'user'
-        ? 'You'
-        : lastBeat?.speakerName || story.characters[0]?.name || 'Story';
-    const lastPreview = (
-      remainingLastMessage?.userText ||
-      lastBeat?.text ||
-      safeScene
-    ).slice(0, 1000);
+    const { lastMessage: lastPreview, lastSpeaker } = resolveConversationPreview({
+      role: remainingLastMessage?.role,
+      userText: remainingLastMessage?.userText,
+      beats: remainingLastMessage?.beats,
+      fallbackSpeaker: fallbackSpeaker || story.characters[0]?.name || 'Story',
+      fallbackText: safeScene,
+    });
 
     const convRef = doc(db, 'users', uid, 'conversations', conversationId);
     const progRef = doc(db, 'users', uid, 'storyProgress', story.id);
@@ -1271,11 +1608,17 @@ export async function rewindLastTurnInCloud(params: {
           });
         }
 
-        const progUpdate = {
+        const progUpdate: Record<string, unknown> = {
           currentScene: safeScene,
           sceneIndex: Math.max(0, restoredSceneIndex),
           status: 'active' as const,
           endingReached: '',
+          ...(Array.isArray(restoredChoicesMade)
+            ? { choicesMade: restoredChoicesMade.slice(-50) }
+            : {}),
+          ...(typeof restoredStorySummary === 'string'
+            ? { storySummary: restoredStorySummary.trim().slice(0, 600) }
+            : {}),
           updatedAt: serverTimestamp(),
         };
 
@@ -1285,8 +1628,8 @@ export async function rewindLastTurnInCloud(params: {
           batch.set(progRef, {
             uid,
             storyId: story.id,
-            ...progUpdate,
             choicesMade: [],
+            ...progUpdate,
             savedCharacterIds: story.characters.map((c) => c.id).slice(0, 30),
             startedAt: serverTimestamp(),
           });
@@ -1492,6 +1835,8 @@ export async function saveAppSettings(
 ): Promise<void> {
   const path = 'appConfig/settings';
   try {
+    const validPrimary = ['gemini', 'groq', 'cloudflare'];
+    const validSecondary = ['none', 'gemini', 'groq', 'cloudflare'];
     const payload = {
       appName: (settings.appName || DEFAULT_APP_SETTINGS.appName).trim().slice(0, 80),
       appSubtitle: (settings.appSubtitle || '').trim().slice(0, 200),
@@ -1514,6 +1859,40 @@ export async function saveAppSettings(
         : '#E5233D',
       enableVoiceInput: Boolean(settings.enableVoiceInput),
       enableAiSuggestions: Boolean(settings.enableAiSuggestions),
+      primaryAiProvider: validPrimary.includes(settings.primaryAiProvider || '')
+        ? settings.primaryAiProvider
+        : DEFAULT_APP_SETTINGS.primaryAiProvider,
+      primaryAiModel: (settings.primaryAiModel || DEFAULT_APP_SETTINGS.primaryAiModel || 'gemini-3.1-flash-lite')
+        .trim()
+        .slice(0, 80),
+      secondaryAiProvider: validSecondary.includes(settings.secondaryAiProvider || '')
+        ? settings.secondaryAiProvider
+        : DEFAULT_APP_SETTINGS.secondaryAiProvider,
+      secondaryAiModel: (settings.secondaryAiModel || DEFAULT_APP_SETTINGS.secondaryAiModel || 'llama-3.1-8b-instant')
+        .trim()
+        .slice(0, 80),
+      primaryProviderEnabled:
+        settings.primaryProviderEnabled ?? DEFAULT_APP_SETTINGS.primaryProviderEnabled,
+      secondaryProviderEnabled:
+        settings.secondaryProviderEnabled ?? DEFAULT_APP_SETTINGS.secondaryProviderEnabled,
+      fallbackStoryModeEnabled:
+        settings.fallbackStoryModeEnabled ?? DEFAULT_APP_SETTINGS.fallbackStoryModeEnabled,
+      aiMaxOutputTokens: Math.min(
+        1400,
+        Math.max(200, Math.round(settings.aiMaxOutputTokens ?? DEFAULT_APP_SETTINGS.aiMaxOutputTokens ?? 650))
+      ),
+      aiRetryLimit: Math.min(
+        2,
+        Math.max(0, Math.round(settings.aiRetryLimit ?? DEFAULT_APP_SETTINGS.aiRetryLimit ?? 1))
+      ),
+      aiTimeoutMs: Math.min(
+        25000,
+        Math.max(4000, Math.round(settings.aiTimeoutMs ?? DEFAULT_APP_SETTINGS.aiTimeoutMs ?? 16000))
+      ),
+      aiCooldownMinutes: Math.min(
+        60,
+        Math.max(1, Math.round(settings.aiCooldownMinutes ?? DEFAULT_APP_SETTINGS.aiCooldownMinutes ?? 5))
+      ),
       updatedBy: adminUser.uid,
       updatedAt: serverTimestamp(),
     };

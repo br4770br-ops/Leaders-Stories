@@ -88,6 +88,9 @@ service cloud.firestore {
           'maintenanceMode', 'maintenanceMessage',
           'announcementEnabled', 'announcementTitle', 'announcementMessage', 'announcementType',
           'themeMode', 'accentColor', 'enableVoiceInput', 'enableAiSuggestions',
+          'primaryAiProvider', 'primaryAiModel', 'secondaryAiProvider', 'secondaryAiModel',
+          'primaryProviderEnabled', 'secondaryProviderEnabled', 'fallbackStoryModeEnabled',
+          'aiMaxOutputTokens', 'aiRetryLimit', 'aiTimeoutMs', 'aiCooldownMinutes',
           'updatedBy', 'updatedAt'
         ])
         && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 80
@@ -107,6 +110,17 @@ service cloud.firestore {
         && data.accentColor is string && data.accentColor.size() >= 4 && data.accentColor.size() <= 16
         && (!('enableVoiceInput' in data) || data.enableVoiceInput is bool)
         && (!('enableAiSuggestions' in data) || data.enableAiSuggestions is bool)
+        && (!('primaryAiProvider' in data) || (data.primaryAiProvider is string && data.primaryAiProvider in ['gemini', 'groq', 'cloudflare']))
+        && (!('primaryAiModel' in data) || (data.primaryAiModel is string && data.primaryAiModel.size() <= 80))
+        && (!('secondaryAiProvider' in data) || (data.secondaryAiProvider is string && data.secondaryAiProvider in ['none', 'gemini', 'groq', 'cloudflare']))
+        && (!('secondaryAiModel' in data) || (data.secondaryAiModel is string && data.secondaryAiModel.size() <= 80))
+        && (!('primaryProviderEnabled' in data) || data.primaryProviderEnabled is bool)
+        && (!('secondaryProviderEnabled' in data) || data.secondaryProviderEnabled is bool)
+        && (!('fallbackStoryModeEnabled' in data) || data.fallbackStoryModeEnabled is bool)
+        && (!('aiMaxOutputTokens' in data) || (data.aiMaxOutputTokens is int && data.aiMaxOutputTokens >= 200 && data.aiMaxOutputTokens <= 1400))
+        && (!('aiRetryLimit' in data) || (data.aiRetryLimit is int && data.aiRetryLimit >= 0 && data.aiRetryLimit <= 2))
+        && (!('aiTimeoutMs' in data) || (data.aiTimeoutMs is int && data.aiTimeoutMs >= 4000 && data.aiTimeoutMs <= 25000))
+        && (!('aiCooldownMinutes' in data) || (data.aiCooldownMinutes is int && data.aiCooldownMinutes >= 1 && data.aiCooldownMinutes <= 60))
         && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
         && data.updatedAt is timestamp;
     }
@@ -153,7 +167,7 @@ service cloud.firestore {
 
     function isValidStoryProgress(data, uid, storyId) {
       return data.keys().hasAll(['uid', 'storyId', 'currentScene', 'sceneIndex', 'status', 'startedAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'storyId', 'currentScene', 'sceneIndex', 'status', 'endingReached', 'choicesMade', 'savedCharacterIds', 'startedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'storyId', 'currentScene', 'sceneIndex', 'status', 'endingReached', 'choicesMade', 'storySummary', 'savedCharacterIds', 'startedAt', 'updatedAt'])
         && data.uid is string && data.uid == uid
         && data.storyId is string && data.storyId == storyId
         && data.currentScene is string && data.currentScene.size() >= 1 && data.currentScene.size() <= 500
@@ -161,6 +175,7 @@ service cloud.firestore {
         && data.status is string && data.status in ['active', 'completed']
         && (!('endingReached' in data) || (data.endingReached is string && data.endingReached.size() <= 200))
         && (!('choicesMade' in data) || (data.choicesMade is list && data.choicesMade.size() <= 50 && (data.choicesMade.size() == 0 || data.choicesMade[0] is string)))
+        && (!('storySummary' in data) || (data.storySummary is string && data.storySummary.size() <= 600))
         && (!('savedCharacterIds' in data) || (data.savedCharacterIds is list && data.savedCharacterIds.size() <= 30 && (data.savedCharacterIds.size() == 0 || data.savedCharacterIds[0] is string)))
         && data.startedAt is timestamp
         && data.updatedAt is timestamp;
@@ -183,7 +198,7 @@ service cloud.firestore {
 
     function isValidChatMessage(data, uid, conversationId) {
       return data.keys().hasAll(['uid', 'conversationId', 'role', 'sequence', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'conversationId', 'role', 'userText', 'sceneSummary', 'beats', 'metersSnapshot', 'sequence', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'conversationId', 'role', 'userText', 'sceneSummary', 'beats', 'metersSnapshot', 'requestId', 'responseSource', 'providerUsed', 'sequence', 'createdAt'])
         && data.uid is string && data.uid == uid
         && data.conversationId is string && data.conversationId == conversationId
         && data.role is string && data.role in ['user', 'story']
@@ -191,6 +206,9 @@ service cloud.firestore {
         && (!('sceneSummary' in data) || (data.sceneSummary is string && data.sceneSummary.size() <= 500))
         && (!('beats' in data) || (data.beats is list && data.beats.size() <= 12 && (data.beats.size() == 0 || data.beats[0] is map)))
         && (!('metersSnapshot' in data) || (data.metersSnapshot is list && data.metersSnapshot.size() <= 10 && (data.metersSnapshot.size() == 0 || data.metersSnapshot[0] is map)))
+        && (!('requestId' in data) || (data.requestId is string && data.requestId.size() <= 128))
+        && (!('responseSource' in data) || (data.responseSource is string && data.responseSource in ['ai', 'fallback']))
+        && (!('providerUsed' in data) || (data.providerUsed is string && data.providerUsed.size() <= 40))
         && data.sequence is int && data.sequence >= 0 && data.sequence <= 100000
         && data.createdAt is timestamp;
     }
@@ -312,7 +330,7 @@ service cloud.firestore {
             existing().status != 'completed' ||
             incoming().status == 'active'
           )
-          && incoming().diff(existing()).affectedKeys().hasOnly(['currentScene', 'sceneIndex', 'status', 'endingReached', 'choicesMade', 'savedCharacterIds', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['currentScene', 'sceneIndex', 'status', 'endingReached', 'choicesMade', 'storySummary', 'savedCharacterIds', 'updatedAt']);
         allow delete: if isOwner(uid) && isNotBlocked() && isValidId(storyId);
       }
 

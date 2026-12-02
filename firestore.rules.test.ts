@@ -96,4 +96,12 @@ export const DIRTY_DOZEN_CASES = [
     auth: { uid: 'regular_user', email: 'user@example.com', email_verified: true },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '13. Invalid responseSource Spoofing on ChatMessage',
+    path: '/users/user_1/conversations/she_hates_me/messages/m_spoof',
+    operation: 'create',
+    auth: { uid: 'user_1', email: 'user1@example.com', email_verified: true },
+    payload: { uid: 'user_1', conversationId: 'she_hates_me', role: 'story', responseSource: 'spoofed_provider', sequence: 2 },
+    expected: 'PERMISSION_DENIED',
+  },
 ];

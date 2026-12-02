@@ -106,6 +106,9 @@ export interface ChatTurnMessage {
   beats?: StoryBeat[];
   metersSnapshot?: { id: string; label: string; emoji: string; value: number }[];
   sequence: number;
+  requestId?: string;
+  responseSource?: 'ai' | 'fallback';
+  providerUsed?: string;
   createdAt?: unknown;
   localTimestamp?: number;
 }
@@ -133,6 +136,7 @@ export interface StoryProgressRecord {
   endingReached?: string;
   choicesMade: string[];
   savedCharacterIds: string[];
+  storySummary?: string;
   startedAt?: unknown;
   updatedAt?: unknown;
 }

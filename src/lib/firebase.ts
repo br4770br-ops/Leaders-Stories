@@ -5,6 +5,7 @@ import {
   getDocFromServer,
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
   type Firestore,
@@ -21,14 +22,25 @@ try {
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
       }),
-      // Automatically fall back to HTTP long polling when WebChannel streaming is blocked
-      // by mobile networks, proxies, or embedded iframe environments.
-      experimentalAutoDetectLongPolling: true,
+      // Force HTTP long-polling so embedded iframes, proxies, and mobile networks
+      // never stall 10 seconds waiting on WebChannel streaming handshakes.
+      experimentalForceLongPolling: true,
     },
     firebaseConfig.firestoreDatabaseId
   );
 } catch {
-  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  try {
+    firestoreInstance = initializeFirestore(
+      app,
+      {
+        localCache: memoryLocalCache(),
+        experimentalForceLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
 }
 
 export const db = firestoreInstance;
@@ -45,7 +57,7 @@ export async function testConnection(): Promise<void> {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firestore initial check reported offline; falling back to cache/long-polling.');
+      console.error('Please check your Firebase configuration.');
     }
   }
 }
