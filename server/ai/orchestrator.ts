@@ -56,7 +56,7 @@ const TRANSIENT_RETRY_CATEGORIES = new Set<NormalizedAiErrorCategory>([
 ]);
 
 export function clampRuntimeAiConfig(raw?: Partial<RuntimeAiConfig>): RuntimeAiConfig {
-  const validProviders: AiProviderId[] = ['gemini', 'groq', 'cloudflare'];
+  const validProviders: AiProviderId[] = ['gemini', 'groq', 'openrouter', 'mistral', 'cloudflare'];
   const primaryProvider =
     raw?.primaryProvider && validProviders.includes(raw.primaryProvider)
       ? raw.primaryProvider
@@ -126,6 +126,8 @@ export class AiOrchestrator {
     this.adapters = {
       gemini: options?.adapters?.gemini || defaults.gemini,
       groq: options?.adapters?.groq || defaults.groq,
+      openrouter: options?.adapters?.openrouter || defaults.openrouter,
+      mistral: options?.adapters?.mistral || defaults.mistral,
       cloudflare: options?.adapters?.cloudflare || defaults.cloudflare,
     };
     this.now = options?.now || (() => Date.now());
@@ -191,6 +193,25 @@ export class AiOrchestrator {
     h.lastFailureAt = now;
     h.lastFailureCategory = err.category;
 
+    const adapter = this.adapters[id];
+    const isPerModelQuotaProvider =
+      id === 'gemini' ||
+      id === 'groq' ||
+      id === 'openrouter' ||
+      id === 'mistral' ||
+      id === 'cloudflare';
+    const candidateModels = adapter ? this.getCandidateModels(adapter, model || adapter.defaultModel) : [];
+    const hasHealthyAlternateModel =
+      isPerModelQuotaProvider &&
+      (err.category === 'quota_exhausted' ||
+        err.category === 'rate_limited' ||
+        err.category === 'model_not_found' ||
+        err.category === 'server_error' ||
+        err.category === 'timeout') &&
+      candidateModels.some(
+        (m) => m !== model && now >= (this.modelCooldownMap.get(this.getModelKey(id, m)) || 0)
+      );
+
     let failUntil = 0;
     if (err.category === 'auth_error' || err.category === 'config_missing') {
       failUntil = now + Math.max(config.cooldownMs, 15 * 60_000);
@@ -206,29 +227,13 @@ export class AiOrchestrator {
       const waitMs = Math.min(65_000, Math.max(err.retryAfterMs || 18_000, 5_000));
       failUntil = now + waitMs;
     } else if (err.category === 'timeout' || err.category === 'server_error' || err.category === 'network_error') {
-      failUntil = h.consecutiveFailures >= 2 ? now + Math.max(30_000, config.cooldownMs) : now + 15_000;
+      failUntil = h.consecutiveFailures >= 2 ? now + 30_000 : now + 20_000;
     }
 
     if (model && failUntil > 0) {
       const key = this.getModelKey(id, model);
       this.modelCooldownMap.set(key, Math.max(this.modelCooldownMap.get(key) || 0, failUntil));
     }
-
-    // Account-wide Cloudflare Neurons quota or single-model adapters enter provider cooldown immediately.
-    // Multi-model providers (Gemini, Groq) keep provider active if another free model on the key is healthy.
-    const adapter = this.adapters[id];
-    const isPerModelQuotaProvider = id === 'gemini' || id === 'groq';
-    const candidateModels = adapter ? this.getCandidateModels(adapter, model || adapter.defaultModel) : [];
-    const hasHealthyAlternateModel =
-      isPerModelQuotaProvider &&
-      (err.category === 'quota_exhausted' ||
-        err.category === 'rate_limited' ||
-        err.category === 'model_not_found' ||
-        err.category === 'server_error' ||
-        err.category === 'timeout') &&
-      candidateModels.some(
-        (m) => m !== model && now >= (this.modelCooldownMap.get(this.getModelKey(id, m)) || 0)
-      );
 
     if (!hasHealthyAlternateModel && failUntil > 0) {
       h.cooldownUntil = Math.max(h.cooldownUntil, failUntil);
@@ -288,7 +293,7 @@ export class AiOrchestrator {
 
     // Automatically chain any other configured & healthy standby free-tier providers before falling back
     if (config.secondaryEnabled) {
-      const allIds: AiProviderId[] = ['gemini', 'groq', 'cloudflare'];
+      const allIds: AiProviderId[] = ['gemini', 'groq', 'openrouter', 'mistral', 'cloudflare'];
       for (const id of allIds) {
         if (seenProviders.has(id)) continue;
         addProviderTargets(id, this.adapters[id]?.defaultModel || '');
@@ -429,9 +434,17 @@ export class AiOrchestrator {
 
     let lastError: ProviderExecutionError | null = null;
     let emittedPreview = false;
+    const failoverNotes: string[] = [];
 
-    for (const target of plan) {
+    for (let targetIdx = 0; targetIdx < plan.length; targetIdx += 1) {
+      const target = plan[targetIdx];
       const adapter = this.adapters[target.id];
+      const hasSameProviderAlternate = plan
+        .slice(targetIdx + 1)
+        .some((nextTarget) => nextTarget.id === target.id);
+      const hasOtherProviderAlternate = plan
+        .slice(targetIdx + 1)
+        .some((nextTarget) => nextTarget.id !== target.id);
       const maxAttempts = 1 + config.retryLimit;
 
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -471,6 +484,11 @@ export class AiOrchestrator {
             : await adapter.generateStoryTurn(reqPayload);
 
           this.recordSuccess(target.id, target.model);
+          if (failoverNotes.length > 0 && process.env.DEBUG_AI_FAILOVER === 'true') {
+            console.info(
+              `[AI Failover] ${result.providerUsed} (${result.modelUsed}) served turn after ${failoverNotes.join(' -> ')}`
+            );
+          }
           return {
             ...result,
             ...(requestId ? { requestId } : {}),
@@ -482,17 +500,28 @@ export class AiOrchestrator {
           const classified = classifyProviderError(target.id, err);
           lastError = classified;
           this.recordFailure(target.id, classified, config, target.model);
-          console.warn(
-            `[AI Continuity] ${target.id} (${target.model}) unavailable: ${classified.category}${classified.statusCode ? ` HTTP ${classified.statusCode}` : ''}`
-          );
+          const note = `${target.id} (${target.model}): ${classified.category}${classified.statusCode ? ` ${classified.statusCode}` : ''}`;
+          failoverNotes.push(note);
+          if (classified.category === 'auth_error') {
+            const detailSuffix = classified.safeDetail ? ` - ${classified.safeDetail}` : '';
+            console.warn(`[AI Continuity] ${note}${detailSuffix}`);
+          }
 
           if (attemptEmitted && emittedPreview && streamCallbacks) {
             streamCallbacks.onReset();
             emittedPreview = false;
           }
 
+          const skip503RetryForNextProvider =
+            classified.category === 'server_error' && hasOtherProviderAlternate;
+          const isPolicyRefusal = classified.message.toLowerCase().includes('policy refusal');
+
           const shouldRetrySameProvider =
-            attempt + 1 < maxAttempts && TRANSIENT_RETRY_CATEGORIES.has(classified.category);
+            attempt + 1 < maxAttempts &&
+            TRANSIENT_RETRY_CATEGORIES.has(classified.category) &&
+            !isPolicyRefusal &&
+            !hasSameProviderAlternate &&
+            !skip503RetryForNextProvider;
 
           if (shouldRetrySameProvider) {
             await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
@@ -501,6 +530,10 @@ export class AiOrchestrator {
           break;
         }
       }
+    }
+
+    if (failoverNotes.length > 0) {
+      console.warn(`[AI Continuity] All live providers unavailable (${failoverNotes.join(' | ')})`);
     }
 
     if (config.fallbackStoryModeEnabled) {
@@ -570,6 +603,7 @@ export class AiOrchestrator {
         sceneIndex: params.body?.sceneIndex,
         currentScene: params.body?.currentScene,
         recentMessages: Array.isArray(params.body?.recentMessages) ? params.body.recentMessages : [],
+        meters: Array.isArray(params.body?.relationshipMeters) ? params.body.relationshipMeters : [],
       }),
       responseSource: 'fallback',
       providerUsed: 'story_fallback',
@@ -579,7 +613,7 @@ export class AiOrchestrator {
   getHealthSnapshots(rawConfig?: Partial<RuntimeAiConfig>): ProviderHealthSnapshot[] {
     const config = clampRuntimeAiConfig(rawConfig);
     const now = this.now();
-    const ids: AiProviderId[] = ['gemini', 'groq', 'cloudflare'];
+    const ids: AiProviderId[] = ['gemini', 'groq', 'openrouter', 'mistral', 'cloudflare'];
 
     return ids.map((id) => {
       const adapter = this.adapters[id];

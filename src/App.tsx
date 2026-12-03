@@ -22,18 +22,17 @@ import { HomeView } from './components/HomeView';
 import { LibraryProfileView } from './components/LibraryProfileView';
 import { LoadingSplashScreen } from './components/LoadingSplashScreen';
 import { SearchView } from './components/SearchView';
+import { StoryChatScreen } from './components/StoryChatScreen';
 import { ToastProvider } from './components/ToastProvider';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 
-const AdminDashboard = lazy(() =>
+const AdminDashboard = lazyWithRetry(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
 );
-const StoryChatScreen = lazy(() =>
-  import('./components/StoryChatScreen').then((m) => ({ default: m.StoryChatScreen }))
-);
-const StoryDetailModal = lazy(() =>
+const StoryDetailModal = lazyWithRetry(() =>
   import('./components/StoryDetailModal').then((m) => ({ default: m.StoryDetailModal }))
 );
-const YoursModal = lazy(() =>
+const YoursModal = lazyWithRetry(() =>
   import('./components/YoursModal').then((m) => ({ default: m.YoursModal }))
 );
 import { STORIES_CATALOG } from './data/stories';
@@ -762,37 +761,35 @@ function LeadersStoriesShell() {
   // Active Interactive Multi-Character Chat Screen
   if (resolvedActiveChatStory && user && user.emailVerified) {
     return (
-      <Suspense fallback={lazyScreenFallback}>
-        <StoryChatScreen
-          key={resolvedActiveChatStory.id}
-          story={resolvedActiveChatStory}
-          user={user}
-          preferredLanguage={preferredLanguage}
-          existingProgress={progressMap[resolvedActiveChatStory.id]}
-          existingMeters={relationshipsMap[resolvedActiveChatStory.id]}
-          existingMemories={memoriesMap[resolvedActiveChatStory.id] || []}
-          enableVoiceInput={appSettings.enableVoiceInput}
-          enableAiSuggestions={appSettings.enableAiSuggestions}
-          fallbackStoryModeEnabled={appSettings.fallbackStoryModeEnabled ?? true}
-          onBack={() => closeTopOverlay(() => setActiveChatStory(null))}
-          onOpenStoryInfo={(st) => {
-            try {
-              window.history.replaceState({ view: 'detail' }, '');
-            } catch {
-              // ignore
-            }
-            setActiveChatStory(null);
-            setSelectedStory(st);
-          }}
-          onChangeLanguage={(lang) => {
-            void handleChangeLanguage(lang);
-          }}
-          onLocalTurnSync={handleLocalTurnSync}
-          onDataUpdated={() => loadCloudCatalogAndUserData(user, { silent: true })}
-          onAddCharacter={handleAddCharacter}
-          onRemoveCharacter={handleRemoveCharacter}
-        />
-      </Suspense>
+      <StoryChatScreen
+        key={resolvedActiveChatStory.id}
+        story={resolvedActiveChatStory}
+        user={user}
+        preferredLanguage={preferredLanguage}
+        existingProgress={progressMap[resolvedActiveChatStory.id]}
+        existingMeters={relationshipsMap[resolvedActiveChatStory.id]}
+        existingMemories={memoriesMap[resolvedActiveChatStory.id] || []}
+        enableVoiceInput={appSettings.enableVoiceInput}
+        enableAiSuggestions={appSettings.enableAiSuggestions}
+        fallbackStoryModeEnabled={appSettings.fallbackStoryModeEnabled ?? true}
+        onBack={() => closeTopOverlay(() => setActiveChatStory(null))}
+        onOpenStoryInfo={(st) => {
+          try {
+            window.history.replaceState({ view: 'detail' }, '');
+          } catch {
+            // ignore
+          }
+          setActiveChatStory(null);
+          setSelectedStory(st);
+        }}
+        onChangeLanguage={(lang) => {
+          void handleChangeLanguage(lang);
+        }}
+        onLocalTurnSync={handleLocalTurnSync}
+        onDataUpdated={() => loadCloudCatalogAndUserData(user, { silent: true })}
+        onAddCharacter={handleAddCharacter}
+        onRemoveCharacter={handleRemoveCharacter}
+      />
     );
   }
 

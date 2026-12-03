@@ -1170,6 +1170,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       >
                         <option value="gemini">Google Gemini (Primary Default)</option>
                         <option value="groq">Groq API (Llama)</option>
+                        <option value="openrouter">OpenRouter (Free Models)</option>
+                        <option value="mistral">Mistral AI (Free Tier)</option>
                         <option value="cloudflare">Cloudflare Workers AI</option>
                       </select>
                     </div>
@@ -1202,6 +1204,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className="mt-1 w-full min-h-[42px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-3 text-sm"
                       >
                         <option value="groq">Groq API (Optional Free Tier)</option>
+                        <option value="openrouter">OpenRouter (Free Models)</option>
+                        <option value="mistral">Mistral AI (Free Tier)</option>
                         <option value="cloudflare">Cloudflare Workers AI (Optional Free Tier)</option>
                         <option value="gemini">Google Gemini</option>
                         <option value="none">Disabled (Story Fallback Only)</option>
@@ -1211,12 +1215,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <label className="text-xs font-medium text-zinc-500">Secondary Model</label>
                       <input
                         type="text"
-                        value={settingsDraft.secondaryAiModel || 'llama-3.1-8b-instant'}
+                        value={settingsDraft.secondaryAiModel || 'llama-3.3-70b-versatile'}
                         onChange={(e) =>
                           setSettingsDraft((s) => ({ ...s, secondaryAiModel: e.target.value }))
                         }
                         maxLength={120}
-                        placeholder="llama-3.1-8b-instant"
+                        placeholder="llama-3.3-70b-versatile"
                         className="mt-1 w-full min-h-[42px] rounded-xl bg-zinc-50 dark:bg-[#0C0C10] border border-zinc-200 dark:border-white/10 px-3 text-sm"
                       />
                     </div>
@@ -1432,7 +1436,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   <div className="rounded-xl bg-zinc-100 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.07] p-3 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed space-y-1">
                     <div>
-                      Server environment variables used: <code className="font-semibold">GEMINI_API_KEY</code> (Primary), optional <code className="font-semibold">GROQ_API_KEY</code> (free tier), optional <code className="font-semibold">CLOUDFLARE_ACCOUNT_ID</code> &amp; <code className="font-semibold">CLOUDFLARE_API_TOKEN</code> (free daily neurons).
+                      Server environment variables used: <code className="font-semibold">GEMINI_API_KEY</code> / <code className="font-semibold">GEMINI_API_KEYS</code> (Primary pool), <code className="font-semibold">GROQ_API_KEY</code> / <code className="font-semibold">GROQ_API_KEYS</code>, <code className="font-semibold">OPENROUTER_API_KEY</code> / <code className="font-semibold">OPENROUTER_API_KEYS</code>, <code className="font-semibold">MISTRAL_API_KEY</code>, and <code className="font-semibold">CLOUDFLARE_ACCOUNT_ID</code> &amp; <code className="font-semibold">CLOUDFLARE_API_TOKEN</code> (or <code className="font-semibold">CLOUDFLARE_ACCOUNTS</code>).
                     </div>
                     <div>
                       Configured secondary/standby providers take over automatically when Primary hits its daily limit, and Story Continuity Mode keeps unlimited chats progressing without repetition whenever all live keys are offline.

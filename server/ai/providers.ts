@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, HarmBlockThreshold, HarmCategory, ThinkingLevel, Type } from '@google/genai';
 import {
   IncrementalBeatsExtractor,
   buildOpenAiCompatibleJsonInstruction,
@@ -6,6 +6,7 @@ import {
   buildStoryTurnSchema,
   buildSuggestionsPromptParts,
   extractJsonObject,
+  isAiPolicyRefusal,
   normalizeStoryTurnPayload,
 } from './promptBuilder.ts';
 import {
@@ -72,6 +73,16 @@ function extractErrorStatusCode(err: unknown, fallbackStatus?: number): number |
   return undefined;
 }
 
+function redactSensitiveTokens(raw: string): string {
+  return (raw || '')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]')
+    .replace(/\b(AIza|gsk_|sk-|csk-|xai-|hf_)[A-Za-z0-9._-]{8,}/gi, '$1[redacted]')
+    .replace(/https?:\/\/[^\s"'`]+/gi, '[url]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+}
+
 export function classifyProviderError(
   providerId: AiProviderId,
   err: unknown,
@@ -96,11 +107,13 @@ export function classifyProviderError(
   } else if (
     resolvedStatus === 401 ||
     resolvedStatus === 403 ||
-    /api_key_invalid|invalid api key|invalid_api_key|unauthorized|authentication|permission_denied|forbidden/i.test(rawMsg)
+    /api_key_invalid|invalid api key|invalid_api_key|invalid access token|authentication error|unauthorized|authentication|permission_denied|forbidden|"code"\s*:\s*10000|"code"\s*:\s*9109/i.test(
+      rawMsg
+    )
   ) {
     category = 'auth_error';
   } else if (
-    /GenerateRequestsPerDay|RequestsPerDay|PerDay|daily limit|daily request quota|neurons per day|tpd|rpd|retry in \d+h|free tier limit|insufficient_quota/i.test(
+    /GenerateRequestsPerDay|RequestsPerDay|PerDay|daily limit|daily request quota|neurons per day|free allocation|daily quota|tpd|rpd|retry in \d+h|free tier limit|insufficient_quota/i.test(
       rawMsg
     )
   ) {
@@ -112,12 +125,16 @@ export function classifyProviderError(
     category = 'timeout';
   } else if (
     resolvedStatus === 429 ||
-    /429|resource_exhausted|too many requests|rate limit|quota/i.test(rawMsg)
+    /429|resource_exhausted|too many requests|rate limit|capacity temporarily exceeded|quota/i.test(rawMsg)
   ) {
     category = 'rate_limited';
   } else if (
     resolvedStatus === 404 ||
-    /model_not_found|models\/[^\s]+ is not found|does not exist or you do not have access|not_found|"code"\s*:\s*404/i.test(
+    (resolvedStatus === 400 &&
+      /no route|no such model|does not exist|invalid model|model .* not found|unknown model|deprecated/i.test(
+        rawMsg
+      )) ||
+    /model_not_found|models\/[^\s]+ is not found|does not exist or you do not have access|not_found|"code"\s*:\s*404|"code"\s*:\s*7000|"code"\s*:\s*2003/i.test(
       rawMsg
     )
   ) {
@@ -141,6 +158,7 @@ export function classifyProviderError(
     message: `${providerId} ${category}${resolvedStatus ? ` (${resolvedStatus})` : ''}`,
     retryAfterMs,
     statusCode: resolvedStatus,
+    safeDetail: redactSensitiveTokens(rawMsg),
   });
 }
 
@@ -171,24 +189,330 @@ async function linkTimeoutAndParentAbort(
   };
 }
 
-// --- 1. Primary Provider: Google Gemini (@google/genai, single configured server key) ---
+function collectEnvSecrets(
+  baseNames: string[],
+  listNames: string[],
+  placeholders: string[] = []
+): string[] {
+  const results: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string | undefined) => {
+    const cleaned = sanitizeEnvSecret(raw, placeholders);
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      results.push(cleaned);
+    }
+  };
+
+  for (const name of baseNames) {
+    push(process.env[name]);
+    for (let i = 2; i <= 10; i += 1) {
+      push(process.env[`${name}_${i}`]);
+    }
+  }
+  for (const listName of listNames) {
+    const rawList = process.env[listName];
+    if (!rawList) continue;
+    for (const part of rawList.split(/[\r\n,;]+/)) {
+      push(part);
+    }
+  }
+  return results;
+}
+
+function collectCloudflareAccounts(): { accountId: string; apiToken: string }[] {
+  const pairs: { accountId: string; apiToken: string }[] = [];
+  const seen = new Set<string>();
+  const isValidAccountId = (id: string) => /^[a-fA-F0-9_-]{12,64}$/.test(id);
+
+  const pushPair = (rawId: string | undefined, rawToken: string | undefined) => {
+    const accountId = sanitizeEnvSecret(rawId, ['MY_CLOUDFLARE_ACCOUNT_ID']);
+    const apiToken = sanitizeEnvSecret(rawToken, ['MY_CLOUDFLARE_API_TOKEN']);
+    if (!accountId || !apiToken || !isValidAccountId(accountId)) return;
+    const key = `${accountId}:${apiToken}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      pairs.push({ accountId, apiToken });
+    }
+  };
+
+  pushPair(process.env.CLOUDFLARE_ACCOUNT_ID, process.env.CLOUDFLARE_API_TOKEN);
+  for (let i = 2; i <= 5; i += 1) {
+    pushPair(process.env[`CLOUDFLARE_ACCOUNT_ID_${i}`], process.env[`CLOUDFLARE_API_TOKEN_${i}`]);
+  }
+  const multiList = process.env.CLOUDFLARE_ACCOUNTS;
+  if (multiList) {
+    for (const entry of multiList.split(/[\r\n,;]+/)) {
+      const trimmed = entry.trim();
+      if (!trimmed) continue;
+      const sepIdx = trimmed.indexOf(':');
+      if (sepIdx > 0) {
+        pushPair(trimmed.slice(0, sepIdx), trimmed.slice(sepIdx + 1));
+      }
+    }
+  }
+  return pairs;
+}
+
+class RotatingCredentialPool<T> {
+  private readonly providerId: AiProviderId;
+  private readonly getItems: () => T[];
+  private readonly keyOf: (item: T) => string;
+  private cursor = 0;
+  private readonly cooldownUntil = new Map<string, number>();
+
+  constructor(providerId: AiProviderId, getItems: () => T[], keyOf: (item: T) => string) {
+    this.providerId = providerId;
+    this.getItems = getItems;
+    this.keyOf = keyOf;
+  }
+
+  hasAny(): boolean {
+    return this.getItems().length > 0;
+  }
+
+  private getOrderedCandidates(): T[] {
+    const items = this.getItems();
+    if (items.length === 0) return [];
+    const startIdx = this.cursor % items.length;
+    this.cursor = (this.cursor + 1) % Math.max(1, items.length);
+
+    const rotated = [...items.slice(startIdx), ...items.slice(0, startIdx)];
+    const now = Date.now();
+    const healthy = rotated.filter((item) => (this.cooldownUntil.get(this.keyOf(item)) || 0) <= now);
+    if (healthy.length > 0) {
+      return healthy.slice(0, Math.min(healthy.length, 4));
+    }
+
+    const earliest = [...rotated].sort(
+      (a, b) => (this.cooldownUntil.get(this.keyOf(a)) || 0) - (this.cooldownUntil.get(this.keyOf(b)) || 0)
+    );
+    return earliest.slice(0, 1);
+  }
+
+  private markFailure(item: T, err: ProviderExecutionError): void {
+    if (err.category === 'model_not_found' || err.category === 'config_missing') {
+      return;
+    }
+    const now = Date.now();
+    let waitMs = 20_000;
+    if (err.category === 'auth_error') {
+      waitMs = 15 * 60_000;
+    } else if (err.category === 'quota_exhausted') {
+      waitMs = Math.max(5 * 60_000, err.retryAfterMs || 0);
+    } else if (err.category === 'rate_limited') {
+      waitMs = Math.min(65_000, Math.max(err.retryAfterMs || 20_000, 5_000));
+    } else if (err.category === 'server_error' || err.category === 'network_error') {
+      waitMs = 30_000;
+    }
+    const k = this.keyOf(item);
+    this.cooldownUntil.set(k, Math.max(this.cooldownUntil.get(k) || 0, now + waitMs));
+  }
+
+  private markSuccess(item: T): void {
+    this.cooldownUntil.delete(this.keyOf(item));
+  }
+
+  async execute<R>(
+    abortSignal: AbortSignal,
+    fn: (credential: T, index: number) => Promise<R>,
+    onBeforeNextCredential?: () => void
+  ): Promise<R> {
+    const candidates = this.getOrderedCandidates();
+    if (candidates.length === 0) {
+      throw new ProviderExecutionError({
+        providerId: this.providerId,
+        category: 'config_missing',
+        message: `${this.providerId} credentials are not configured.`,
+      });
+    }
+
+    let lastErr: ProviderExecutionError | null = null;
+    for (let i = 0; i < candidates.length; i += 1) {
+      if (abortSignal.aborted) {
+        throw new Error('Request aborted by client.');
+      }
+      if (i > 0) {
+        onBeforeNextCredential?.();
+      }
+      const cred = candidates[i];
+      try {
+        const res = await fn(cred, i);
+        this.markSuccess(cred);
+        return res;
+      } catch (err) {
+        if (abortSignal.aborted) {
+          throw err;
+        }
+        const classified = classifyProviderError(this.providerId, err);
+        lastErr = classified;
+        if (classified.category === 'model_not_found' || classified.category === 'config_missing') {
+          throw classified;
+        }
+        this.markFailure(cred, classified);
+      }
+    }
+
+    throw (
+      lastErr ||
+      new ProviderExecutionError({
+        providerId: this.providerId,
+        category: 'server_error',
+        message: `${this.providerId} execution failed across available credentials.`,
+      })
+    );
+  }
+}
+
+async function invokeOpenAiCompatibleChat(params: {
+  providerId: AiProviderId;
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  systemInstruction: string;
+  userPrompt: string;
+  maxTokens: number;
+  timeoutMs: number;
+  abortSignal: AbortSignal;
+  extraHeaders?: Record<string, string>;
+  discoverFallbackModels?: (apiKey: string, signal: AbortSignal) => Promise<string[]>;
+}): Promise<{ content: string; modelUsed: string }> {
+  const { controller, cleanup, wasTimedOut } = await linkTimeoutAndParentAbort(
+    params.abortSignal,
+    params.timeoutMs
+  );
+
+  try {
+    const sendRequest = async (modelId: string, useJsonFormat: boolean, usePenalties: boolean) => {
+      const bodyPayload: Record<string, unknown> = {
+        model: modelId,
+        messages: [
+          { role: 'system', content: params.systemInstruction },
+          { role: 'user', content: params.userPrompt },
+        ],
+        temperature: 0.82,
+        max_tokens: params.maxTokens,
+      };
+      if (usePenalties) {
+        bodyPayload.presence_penalty = 0.35;
+        bodyPayload.frequency_penalty = 0.25;
+      }
+      if (useJsonFormat) {
+        bodyPayload.response_format = { type: 'json_object' };
+      }
+      return fetch(params.endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.apiKey}`,
+          ...(params.extraHeaders || {}),
+        },
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
+      });
+    };
+
+    const executeForModel = async (modelId: string) => {
+      let useJson = true;
+      let usePenalties = true;
+      let resp = await sendRequest(modelId, useJson, usePenalties);
+      let retryAfter = resp.headers.get('retry-after');
+      if (!resp.ok && resp.status === 400) {
+        const errText = await resp.text().catch(() => '');
+        const badJson = /json_validate_failed|failed_generation|response_format|json_object/i.test(errText);
+        const badPenalty = /presence_penalty|frequency_penalty|extra_forbidden|unrecognized|unknown/i.test(errText);
+        const genericUnsupported = /unsupported/i.test(errText);
+        if (badJson || badPenalty || genericUnsupported) {
+          if (badJson || genericUnsupported) useJson = false;
+          if (badPenalty || genericUnsupported) usePenalties = false;
+          resp = await sendRequest(modelId, useJson, usePenalties);
+          retryAfter = resp.headers.get('retry-after');
+          if (!resp.ok && resp.status === 400 && (useJson || usePenalties)) {
+            resp = await sendRequest(modelId, false, false);
+            retryAfter = resp.headers.get('retry-after');
+          }
+        } else {
+          return { ok: false as const, status: resp.status, retryAfter, errText };
+        }
+      }
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        return { ok: false as const, status: resp.status, retryAfter, errText };
+      }
+      const json = (await resp.json()) as {
+        choices?: { message?: { content?: string | { text?: string }[] } }[];
+      };
+      const rawContent = json.choices?.[0]?.message?.content;
+      const content =
+        typeof rawContent === 'string'
+          ? rawContent
+          : Array.isArray(rawContent)
+            ? rawContent.map((part) => part?.text || '').join('')
+            : '';
+      return { ok: true as const, content, modelUsed: modelId };
+    };
+
+    let outcome = await executeForModel(params.model);
+    if (!outcome.ok && outcome.status === 404 && params.discoverFallbackModels) {
+      const discovered = await params.discoverFallbackModels(params.apiKey, controller.signal);
+      const fallbackModel = discovered.find((m) => m !== params.model);
+      if (fallbackModel) {
+        outcome = await executeForModel(fallbackModel);
+      }
+    }
+
+    if (!outcome.ok) {
+      throw classifyProviderError(
+        params.providerId,
+        new Error(outcome.errText || `HTTP ${outcome.status}`),
+        outcome.status,
+        outcome.retryAfter
+      );
+    }
+
+    return { content: outcome.content, modelUsed: outcome.modelUsed };
+  } catch (err) {
+    if (wasTimedOut()) {
+      throw new ProviderExecutionError({
+        providerId: params.providerId,
+        category: 'timeout',
+        message: `${params.providerId} request timed out.`,
+      });
+    }
+    throw classifyProviderError(params.providerId, err);
+  } finally {
+    cleanup();
+  }
+}
+
+// --- 1. Primary Provider: Google Gemini (@google/genai, multi-key pool support) ---
+const STORY_GEMINI_SAFETY_SETTINGS = [
+  { category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold: HarmBlockThreshold.BLOCK_NONE },
+  { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_NONE },
+  { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_NONE },
+  { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_NONE },
+];
+
 export class GeminiProviderAdapter implements AiProviderAdapter {
   readonly id: AiProviderId = 'gemini';
   readonly label = 'Google Gemini';
   readonly defaultModel = 'gemini-4-hydrogen';
   readonly supportedModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
 
-  private cachedKey = '';
-  private client: GoogleGenAI | null = null;
-
-  private getApiKey(): string {
-    return sanitizeEnvSecret(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY, [
-      'MY_GEMINI_API_KEY',
-    ]);
-  }
+  private readonly clients = new Map<string, GoogleGenAI>();
+  private readonly keyPool = new RotatingCredentialPool<string>(
+    'gemini',
+    () =>
+      collectEnvSecrets(
+        ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+        ['GEMINI_API_KEYS'],
+        ['MY_GEMINI_API_KEY']
+      ),
+    (k) => k
+  );
 
   isConfigured(): boolean {
-    return this.getApiKey().length > 0;
+    return this.keyPool.hasAny();
   }
 
   private resolveModel(requestedModel: string): { model: string; thinkingLevel?: ThinkingLevel } {
@@ -205,18 +529,13 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
     return { model: trimmed };
   }
 
-  private getClient(): GoogleGenAI {
-    const apiKey = this.getApiKey();
-    if (!apiKey) {
-      throw new ProviderExecutionError({
-        providerId: this.id,
-        category: 'config_missing',
-        message: 'Gemini API key is not configured.',
-      });
-    }
-    if (!this.client || this.cachedKey !== apiKey) {
-      this.cachedKey = apiKey;
-      this.client = new GoogleGenAI({
+  private getClientForKey(apiKey: string): GoogleGenAI {
+    let existing = this.clients.get(apiKey);
+    if (!existing) {
+      if (this.clients.size > 32) {
+        this.clients.clear();
+      }
+      existing = new GoogleGenAI({
         apiKey,
         httpOptions: {
           headers: {
@@ -224,8 +543,9 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
           },
         },
       });
+      this.clients.set(apiKey, existing);
     }
-    return this.client;
+    return existing;
   }
 
   private async nextChunkWithTimeout<T>(
@@ -259,7 +579,6 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
     req: ProviderGenerationRequest,
     callbacks: AiStreamCallbacks
   ): Promise<StoryTurnResult> {
-    const ai = this.getClient();
     const { model, thinkingLevel } = this.resolveModel(req.model);
     const {
       currentScene,
@@ -269,111 +588,144 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
       prompt,
     } = buildStoryPromptParts(req.body);
     const responseSchema = buildStoryTurnSchema(castNames, isYoursCompanion);
-    const { controller, cleanup, wasTimedOut } = await linkTimeoutAndParentAbort(
+
+    let emittedAnyOnAttempt = false;
+    return this.keyPool.execute(
       req.abortSignal,
-      req.timeoutMs
-    );
-    const extractor = new IncrementalBeatsExtractor(castNames);
-
-    try {
-      const config: Record<string, unknown> = {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema,
-        maxOutputTokens: req.maxOutputTokens,
-        abortSignal: controller.signal,
-      };
-      if (thinkingLevel) {
-        config.thinkingConfig = { thinkingLevel };
-      }
-
-      const stream = await ai.models.generateContentStream({
-        model,
-        contents: prompt,
-        config,
-      });
-
-      const iterator = stream[Symbol.asyncIterator]();
-      let gotAnyChunk = false;
-      try {
-        while (true) {
-          if (req.abortSignal.aborted) {
-            throw new Error('Aborted');
-          }
-          const step = await this.nextChunkWithTimeout(
-            iterator,
-            gotAnyChunk ? Math.min(10000, req.timeoutMs) : req.timeoutMs,
-            controller
-          );
-          if (step.done) break;
-          const chunkText = step.value?.text || '';
-          if (!chunkText) continue;
-          gotAnyChunk = true;
-
-          const { completed, partial } = extractor.push(chunkText);
-          for (const item of completed) {
-            callbacks.onBeat(item);
-          }
-          if (partial) {
-            callbacks.onPartial(partial);
-          }
-        }
-      } finally {
-        void iterator.return?.(undefined).catch(() => {});
-      }
-
-      const payload = normalizeStoryTurnPayload(
-        extractor.getFullText(),
-        currentScene,
-        extractor.getExtractedBeats(),
-        { castNames, isYoursCompanion }
-      );
-      if (payload.beats.length === 0) {
-        throw new ProviderExecutionError({
-          providerId: this.id,
-          category: 'invalid_response',
-          message: 'Empty story response from Gemini.',
-        });
-      }
-      return {
-        ...payload,
-        responseSource: 'ai',
-        providerUsed: this.id,
-        modelUsed: model,
-      };
-    } catch (err) {
-      const salvaged = extractor.getExtractedBeats();
-      if (!wasTimedOut() && !req.abortSignal.aborted && salvaged.some((b) => b.type === 'dialogue')) {
-        const partialPayload = normalizeStoryTurnPayload(
-          extractor.getFullText(),
-          currentScene,
-          salvaged,
-          { castNames, isYoursCompanion }
+      async (apiKey) => {
+        emittedAnyOnAttempt = false;
+        const ai = this.getClientForKey(apiKey);
+        const { controller, cleanup, wasTimedOut } = await linkTimeoutAndParentAbort(
+          req.abortSignal,
+          req.timeoutMs
         );
-        if (partialPayload.beats.length > 0) {
+        const extractor = new IncrementalBeatsExtractor(castNames);
+
+        try {
+          const config: Record<string, unknown> = {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema,
+            safetySettings: STORY_GEMINI_SAFETY_SETTINGS,
+            maxOutputTokens: thinkingLevel ? Math.max(req.maxOutputTokens, 1600) : req.maxOutputTokens,
+            abortSignal: controller.signal,
+          };
+          if (thinkingLevel) {
+            config.thinkingConfig = { thinkingLevel };
+          }
+
+          const stream = await ai.models.generateContentStream({
+            model,
+            contents: prompt,
+            config,
+          });
+
+          const iterator = stream[Symbol.asyncIterator]();
+          let gotAnyChunk = false;
+          try {
+            while (true) {
+              if (req.abortSignal.aborted) {
+                throw new Error('Aborted');
+              }
+              const step = await this.nextChunkWithTimeout(
+                iterator,
+                gotAnyChunk ? Math.min(10000, req.timeoutMs) : req.timeoutMs,
+                controller
+              );
+              if (step.done) break;
+              const chunkText = step.value?.text || '';
+              if (!chunkText) continue;
+              gotAnyChunk = true;
+
+              const { completed, partial } = extractor.push(chunkText);
+              for (const item of completed) {
+                emittedAnyOnAttempt = true;
+                callbacks.onBeat(item);
+              }
+              if (partial) {
+                emittedAnyOnAttempt = true;
+                callbacks.onPartial(partial);
+              }
+            }
+          } finally {
+            void iterator.return?.(undefined).catch(() => {});
+          }
+
+          const rawFullText = extractor.getFullText();
+          const payload = normalizeStoryTurnPayload(
+            rawFullText,
+            currentScene,
+            extractor.getExtractedBeats(),
+            { castNames, isYoursCompanion }
+          );
+          if (payload.beats.length === 0) {
+            throw new ProviderExecutionError({
+              providerId: this.id,
+              category: 'invalid_response',
+              message: 'Empty story response from Gemini.',
+            });
+          }
+          if (isAiPolicyRefusal(payload.beats, rawFullText)) {
+            throw new ProviderExecutionError({
+              providerId: this.id,
+              category: 'invalid_response',
+              message: 'Google Gemini returned a policy refusal instead of in-character story.',
+            });
+          }
           return {
-            ...partialPayload,
+            ...payload,
             responseSource: 'ai',
             providerUsed: this.id,
             modelUsed: model,
           };
+        } catch (err) {
+          if (err instanceof ProviderExecutionError && err.message.includes('policy refusal')) {
+            throw err;
+          }
+          const salvaged = extractor.getExtractedBeats();
+          if (
+            !wasTimedOut() &&
+            !req.abortSignal.aborted &&
+            salvaged.some((b) => b.type === 'dialogue') &&
+            !isAiPolicyRefusal(salvaged, extractor.getFullText())
+          ) {
+            const partialPayload = normalizeStoryTurnPayload(
+              extractor.getFullText(),
+              currentScene,
+              salvaged,
+              { castNames, isYoursCompanion }
+            );
+            if (partialPayload.beats.length > 0 && !isAiPolicyRefusal(partialPayload.beats)) {
+              return {
+                ...partialPayload,
+                responseSource: 'ai',
+                providerUsed: this.id,
+                modelUsed: model,
+              };
+            }
+          }
+          if (wasTimedOut()) {
+            throw new ProviderExecutionError({
+              providerId: this.id,
+              category: 'timeout',
+              message: 'Gemini request timed out.',
+            });
+          }
+          throw classifyProviderError(this.id, err);
+        } finally {
+          cleanup();
+        }
+      },
+      () => {
+        if (emittedAnyOnAttempt) {
+          callbacks.onReset();
+          emittedAnyOnAttempt = false;
         }
       }
-      if (wasTimedOut()) {
-        throw new ProviderExecutionError({
-          providerId: this.id,
-          category: 'timeout',
-          message: 'Gemini request timed out.',
-        });
-      }
-      throw classifyProviderError(this.id, err);
-    } finally {
-      cleanup();
-    }
+    );
   }
 
   async generateStoryTurn(req: ProviderGenerationRequest): Promise<StoryTurnResult> {
-    const ai = this.getClient();
     const { model, thinkingLevel } = this.resolveModel(req.model);
     const {
       currentScene,
@@ -383,112 +735,131 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
       prompt,
     } = buildStoryPromptParts(req.body);
     const responseSchema = buildStoryTurnSchema(castNames, isYoursCompanion);
-    const { controller, cleanup, wasTimedOut } = await linkTimeoutAndParentAbort(
-      req.abortSignal,
-      req.timeoutMs
-    );
 
-    try {
-      const config: Record<string, unknown> = {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema,
-        maxOutputTokens: req.maxOutputTokens,
-        abortSignal: controller.signal,
-      };
-      if (thinkingLevel) {
-        config.thinkingConfig = { thinkingLevel };
-      }
+    return this.keyPool.execute(req.abortSignal, async (apiKey) => {
+      const ai = this.getClientForKey(apiKey);
+      const { controller, cleanup, wasTimedOut } = await linkTimeoutAndParentAbort(
+        req.abortSignal,
+        req.timeoutMs
+      );
 
-      const response = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config,
-      });
+      try {
+        const config: Record<string, unknown> = {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema,
+          safetySettings: STORY_GEMINI_SAFETY_SETTINGS,
+          maxOutputTokens: thinkingLevel ? Math.max(req.maxOutputTokens, 1600) : req.maxOutputTokens,
+          abortSignal: controller.signal,
+        };
+        if (thinkingLevel) {
+          config.thinkingConfig = { thinkingLevel };
+        }
 
-      const payload = normalizeStoryTurnPayload(response.text || '{}', currentScene, [], {
-        castNames,
-        isYoursCompanion,
-      });
-      if (payload.beats.length === 0) {
-        throw new ProviderExecutionError({
-          providerId: this.id,
-          category: 'invalid_response',
-          message: 'Empty story response from Gemini.',
+        const response = await ai.models.generateContent({
+          model,
+          contents: prompt,
+          config,
         });
-      }
-      return {
-        ...payload,
-        responseSource: 'ai',
-        providerUsed: this.id,
-        modelUsed: model,
-      };
-    } catch (err) {
-      if (wasTimedOut()) {
-        throw new ProviderExecutionError({
-          providerId: this.id,
-          category: 'timeout',
-          message: 'Gemini request timed out.',
+
+        const rawResponseText = response.text || '{}';
+        const payload = normalizeStoryTurnPayload(rawResponseText, currentScene, [], {
+          castNames,
+          isYoursCompanion,
         });
+        if (payload.beats.length === 0) {
+          throw new ProviderExecutionError({
+            providerId: this.id,
+            category: 'invalid_response',
+            message: 'Empty story response from Gemini.',
+          });
+        }
+        if (isAiPolicyRefusal(payload.beats, rawResponseText)) {
+          throw new ProviderExecutionError({
+            providerId: this.id,
+            category: 'invalid_response',
+            message: 'Google Gemini returned a policy refusal instead of in-character story.',
+          });
+        }
+        return {
+          ...payload,
+          responseSource: 'ai',
+          providerUsed: this.id,
+          modelUsed: model,
+        };
+      } catch (err) {
+        if (wasTimedOut()) {
+          throw new ProviderExecutionError({
+            providerId: this.id,
+            category: 'timeout',
+            message: 'Gemini request timed out.',
+          });
+        }
+        throw classifyProviderError(this.id, err);
+      } finally {
+        cleanup();
       }
-      throw classifyProviderError(this.id, err);
-    } finally {
-      cleanup();
-    }
+    });
   }
 
   async generateSuggestions(req: ProviderGenerationRequest): Promise<string[]> {
-    const ai = this.getClient();
     const { model, thinkingLevel } = this.resolveModel(req.model);
     const { systemInstruction, prompt } = buildSuggestionsPromptParts(req.body);
-    const { controller, cleanup, wasTimedOut } = await linkTimeoutAndParentAbort(
-      req.abortSignal,
-      Math.min(req.timeoutMs, 12000)
-    );
 
-    try {
-      const config: Record<string, unknown> = {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        maxOutputTokens: 260,
-        abortSignal: controller.signal,
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            suggestions: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
+    return this.keyPool.execute(req.abortSignal, async (apiKey) => {
+      const ai = this.getClientForKey(apiKey);
+      const { controller, cleanup, wasTimedOut } = await linkTimeoutAndParentAbort(
+        req.abortSignal,
+        Math.min(req.timeoutMs, 12000)
+      );
+
+      try {
+        const config: Record<string, unknown> = {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          safetySettings: STORY_GEMINI_SAFETY_SETTINGS,
+          maxOutputTokens: 260,
+          abortSignal: controller.signal,
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              suggestions: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
             },
+            required: ['suggestions'],
           },
-          required: ['suggestions'],
-        },
-      };
-      if (thinkingLevel) {
-        config.thinkingConfig = { thinkingLevel };
-      }
-      const response = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config,
-      });
-      const parsed = extractJsonObject(response.text || '{"suggestions":[]}') as {
-        suggestions?: unknown[];
-      };
-      return Array.isArray(parsed.suggestions)
-        ? parsed.suggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 4)
-        : [];
-    } catch (err) {
-      if (wasTimedOut()) {
-        throw new ProviderExecutionError({
-          providerId: this.id,
-          category: 'timeout',
-          message: 'Gemini suggestions timed out.',
+        };
+        if (thinkingLevel) {
+          config.thinkingConfig = { thinkingLevel };
+        }
+        const response = await ai.models.generateContent({
+          model,
+          contents: prompt,
+          config,
         });
+        const parsed = extractJsonObject(response.text || '{"suggestions":[]}') as {
+          suggestions?: unknown[];
+        };
+        return Array.isArray(parsed.suggestions)
+          ? parsed.suggestions
+              .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+              .slice(0, 4)
+          : [];
+      } catch (err) {
+        if (wasTimedOut()) {
+          throw new ProviderExecutionError({
+            providerId: this.id,
+            category: 'timeout',
+            message: 'Gemini suggestions timed out.',
+          });
+        }
+        throw classifyProviderError(this.id, err);
+      } finally {
+        cleanup();
       }
-      throw classifyProviderError(this.id, err);
-    } finally {
-      cleanup();
-    }
+    });
   }
 }
 
@@ -496,10 +867,10 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
 export class GroqProviderAdapter implements AiProviderAdapter {
   readonly id: AiProviderId = 'groq';
   readonly label = 'Groq Cloud';
-  readonly defaultModel = 'llama-3.1-8b-instant';
+  readonly defaultModel = 'llama-3.3-70b-versatile';
   readonly supportedModels = [
-    'llama-3.1-8b-instant',
     'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
   ] as const;
 
   private static readonly ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
@@ -512,12 +883,14 @@ export class GroqProviderAdapter implements AiProviderAdapter {
     expiresAt: number;
   } | null = null;
 
-  private getApiKey(): string {
-    return sanitizeEnvSecret(process.env.GROQ_API_KEY, ['MY_GROQ_API_KEY']);
-  }
+  private readonly keyPool = new RotatingCredentialPool<string>(
+    'groq',
+    () => collectEnvSecrets(['GROQ_API_KEY'], ['GROQ_API_KEYS'], ['MY_GROQ_API_KEY']),
+    (k) => k
+  );
 
   isConfigured(): boolean {
-    return this.getApiKey().length > 0;
+    return this.keyPool.hasAny();
   }
 
   private resolveModel(requestedModel: string): string {
@@ -570,11 +943,11 @@ export class GroqProviderAdapter implements AiProviderAdapter {
         .map((m) => (m.id || '').trim());
 
       const preferredOrder = [
-        'llama-3.1-8b-instant',
         'llama-3.3-70b-versatile',
         'meta-llama/llama-4-scout-17b-16e-instruct',
-        'openai/gpt-oss-20b',
         'qwen/qwen3-32b',
+        'openai/gpt-oss-20b',
+        'llama-3.1-8b-instant',
         'gemma2-9b-it',
       ];
       const ordered = Array.from(
@@ -598,108 +971,6 @@ export class GroqProviderAdapter implements AiProviderAdapter {
     }
   }
 
-  private async invokeChatCompletion(params: {
-    model: string;
-    systemInstruction: string;
-    userPrompt: string;
-    maxTokens: number;
-    timeoutMs: number;
-    abortSignal: AbortSignal;
-  }): Promise<string> {
-    const apiKey = this.getApiKey();
-    if (!apiKey) {
-      throw new ProviderExecutionError({
-        providerId: this.id,
-        category: 'config_missing',
-        message: 'GROQ_API_KEY is not configured.',
-      });
-    }
-
-    const { controller, cleanup, wasTimedOut } = await linkTimeoutAndParentAbort(
-      params.abortSignal,
-      params.timeoutMs
-    );
-
-    try {
-      const sendRequest = async (modelId: string, useJsonFormat: boolean) => {
-        const bodyPayload: Record<string, unknown> = {
-          model: modelId,
-          messages: [
-            { role: 'system', content: params.systemInstruction },
-            { role: 'user', content: params.userPrompt },
-          ],
-          temperature: 0.78,
-          max_tokens: params.maxTokens,
-        };
-        if (useJsonFormat) {
-          bodyPayload.response_format = { type: 'json_object' };
-        }
-        return fetch(GroqProviderAdapter.ENDPOINT, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify(bodyPayload),
-          signal: controller.signal,
-        });
-      };
-
-      const executeForModel = async (modelId: string) => {
-        let resp = await sendRequest(modelId, true);
-        let retryAfter = resp.headers.get('retry-after');
-        if (!resp.ok && resp.status === 400) {
-          const errText = await resp.text().catch(() => '');
-          if (/json_validate_failed|failed_generation/i.test(errText)) {
-            resp = await sendRequest(modelId, false);
-            retryAfter = resp.headers.get('retry-after');
-          } else {
-            return { ok: false as const, status: resp.status, retryAfter, errText };
-          }
-        }
-        if (!resp.ok) {
-          const errText = await resp.text().catch(() => '');
-          return { ok: false as const, status: resp.status, retryAfter, errText };
-        }
-        const json = (await resp.json()) as {
-          choices?: { message?: { content?: string } }[];
-        };
-        return { ok: true as const, content: json.choices?.[0]?.message?.content || '' };
-      };
-
-      let outcome = await executeForModel(params.model);
-      if (!outcome.ok && outcome.status === 404) {
-        const discovered = await this.discoverAvailableChatModels(apiKey, controller.signal);
-        const fallbackModel = discovered.find((m) => m !== params.model);
-        if (fallbackModel) {
-          outcome = await executeForModel(fallbackModel);
-        }
-      }
-
-      if (!outcome.ok) {
-        throw classifyProviderError(
-          this.id,
-          new Error(outcome.errText || `HTTP ${outcome.status}`),
-          outcome.status,
-          outcome.retryAfter
-        );
-      }
-
-      return outcome.content;
-    } catch (err) {
-      if (wasTimedOut()) {
-        throw new ProviderExecutionError({
-          providerId: this.id,
-          category: 'timeout',
-          message: 'Groq request timed out.',
-        });
-      }
-      throw classifyProviderError(this.id, err);
-    } finally {
-      cleanup();
-    }
-  }
-
   async generateStoryTurn(req: ProviderGenerationRequest): Promise<StoryTurnResult> {
     const model = this.resolveModel(req.model);
     const {
@@ -710,16 +981,26 @@ export class GroqProviderAdapter implements AiProviderAdapter {
       prompt,
     } = buildStoryPromptParts(req.body);
 
-    const rawText = await this.invokeChatCompletion({
-      model,
-      systemInstruction: buildOpenAiCompatibleJsonInstruction(systemInstruction, castNames, isYoursCompanion),
-      userPrompt: prompt,
-      maxTokens: req.maxOutputTokens,
-      timeoutMs: req.timeoutMs,
-      abortSignal: req.abortSignal,
-    });
+    const { content, modelUsed } = await this.keyPool.execute(req.abortSignal, (apiKey) =>
+      invokeOpenAiCompatibleChat({
+        providerId: this.id,
+        endpoint: GroqProviderAdapter.ENDPOINT,
+        apiKey,
+        model,
+        systemInstruction: buildOpenAiCompatibleJsonInstruction(
+          systemInstruction,
+          castNames,
+          isYoursCompanion
+        ),
+        userPrompt: prompt,
+        maxTokens: req.maxOutputTokens,
+        timeoutMs: req.timeoutMs,
+        abortSignal: req.abortSignal,
+        discoverFallbackModels: (k, s) => this.discoverAvailableChatModels(k, s),
+      })
+    );
 
-    const payload = normalizeStoryTurnPayload(rawText, currentScene, [], {
+    const payload = normalizeStoryTurnPayload(content, currentScene, [], {
       castNames,
       isYoursCompanion,
     });
@@ -730,11 +1011,18 @@ export class GroqProviderAdapter implements AiProviderAdapter {
         message: 'Empty story response from Groq.',
       });
     }
+    if (isAiPolicyRefusal(payload.beats, content)) {
+      throw new ProviderExecutionError({
+        providerId: this.id,
+        category: 'invalid_response',
+        message: 'Groq Cloud returned a policy refusal instead of in-character story.',
+      });
+    }
     return {
       ...payload,
       responseSource: 'ai',
       providerUsed: this.id,
-      modelUsed: model,
+      modelUsed,
     };
   }
 
@@ -750,49 +1038,54 @@ export class GroqProviderAdapter implements AiProviderAdapter {
   async generateSuggestions(req: ProviderGenerationRequest): Promise<string[]> {
     const model = this.resolveModel(req.model);
     const { systemInstruction, prompt } = buildSuggestionsPromptParts(req.body);
-    const rawText = await this.invokeChatCompletion({
-      model,
-      systemInstruction,
-      userPrompt: prompt,
-      maxTokens: 240,
-      timeoutMs: Math.min(req.timeoutMs, 10000),
-      abortSignal: req.abortSignal,
-    });
-    const parsed = extractJsonObject(rawText) as { suggestions?: unknown[] };
+    const { content } = await this.keyPool.execute(req.abortSignal, (apiKey) =>
+      invokeOpenAiCompatibleChat({
+        providerId: this.id,
+        endpoint: GroqProviderAdapter.ENDPOINT,
+        apiKey,
+        model,
+        systemInstruction,
+        userPrompt: prompt,
+        maxTokens: 240,
+        timeoutMs: Math.min(req.timeoutMs, 10000),
+        abortSignal: req.abortSignal,
+        discoverFallbackModels: (k, s) => this.discoverAvailableChatModels(k, s),
+      })
+    );
+    const parsed = extractJsonObject(content) as { suggestions?: unknown[] };
     return Array.isArray(parsed.suggestions)
       ? parsed.suggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 4)
       : [];
   }
 }
 
-// --- 3. Optional Secondary Provider: Cloudflare Workers AI REST API ---
-export class CloudflareProviderAdapter implements AiProviderAdapter {
-  readonly id: AiProviderId = 'cloudflare';
-  readonly label = 'Cloudflare Workers AI';
-  readonly defaultModel = '@cf/meta/llama-3.1-8b-instruct-fast';
+// --- 3. Standby Free Provider: OpenRouter Free Tier (No card required) ---
+export class OpenRouterProviderAdapter implements AiProviderAdapter {
+  readonly id: AiProviderId = 'openrouter';
+  readonly label = 'OpenRouter (Free)';
+  readonly defaultModel = 'meta-llama/llama-3.3-70b-instruct:free';
   readonly supportedModels = [
-    '@cf/meta/llama-3.1-8b-instruct-fast',
-    '@cf/meta/llama-3.1-8b-instruct',
-    '@cf/qwen/qwen2.5-7b-instruct-awq',
+    'meta-llama/llama-3.3-70b-instruct:free',
+    'google/gemma-3-27b-it:free',
+    'mistralai/mistral-small-3.1-24b-instruct:free',
+    'openrouter/free',
   ] as const;
 
-  private getCredentials(): { accountId: string; apiToken: string } | null {
-    const accountId = sanitizeEnvSecret(process.env.CLOUDFLARE_ACCOUNT_ID, [
-      'MY_CLOUDFLARE_ACCOUNT_ID',
-    ]);
-    const apiToken = sanitizeEnvSecret(process.env.CLOUDFLARE_API_TOKEN, [
-      'MY_CLOUDFLARE_API_TOKEN',
-    ]);
-    if (!accountId || !apiToken) return null;
-    // Enforce strict hex/slug format to avoid path injection
-    if (!/^[a-fA-F0-9_-]{12,64}$/.test(accountId)) {
-      return null;
-    }
-    return { accountId, apiToken };
-  }
+  private static readonly ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
+
+  private readonly keyPool = new RotatingCredentialPool<string>(
+    'openrouter',
+    () =>
+      collectEnvSecrets(
+        ['OPENROUTER_API_KEY'],
+        ['OPENROUTER_API_KEYS'],
+        ['MY_OPENROUTER_API_KEY']
+      ),
+    (k) => k
+  );
 
   isConfigured(): boolean {
-    return this.getCredentials() !== null;
+    return this.keyPool.hasAny();
   }
 
   private resolveModel(requestedModel: string): string {
@@ -803,76 +1096,11 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
     return this.defaultModel;
   }
 
-  private async invokeWorkersAi(params: {
-    model: string;
-    systemInstruction: string;
-    userPrompt: string;
-    maxTokens: number;
-    timeoutMs: number;
-    abortSignal: AbortSignal;
-  }): Promise<string> {
-    const creds = this.getCredentials();
-    if (!creds) {
-      throw new ProviderExecutionError({
-        providerId: this.id,
-        category: 'config_missing',
-        message: 'Cloudflare Workers AI credentials are not configured.',
-      });
-    }
-
-    const { controller, cleanup, wasTimedOut } = await linkTimeoutAndParentAbort(
-      params.abortSignal,
-      params.timeoutMs
-    );
-
-    const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(creds.accountId)}/ai/run/${params.model}`;
-
-    try {
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${creds.apiToken}`,
-        },
-        body: JSON.stringify({
-          messages: [
-            { role: 'system', content: params.systemInstruction },
-            { role: 'user', content: params.userPrompt },
-          ],
-          max_tokens: params.maxTokens,
-          temperature: 0.75,
-        }),
-        signal: controller.signal,
-      });
-
-      const retryAfter = resp.headers.get('retry-after');
-      if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
-        throw classifyProviderError(this.id, new Error(errText || `HTTP ${resp.status}`), resp.status, retryAfter);
-      }
-
-      const json = (await resp.json()) as {
-        success?: boolean;
-        result?: { response?: string };
-        errors?: { message?: string }[];
-      };
-      if (json.success === false) {
-        const msg = json.errors?.[0]?.message || 'Cloudflare Workers AI request failed';
-        throw classifyProviderError(this.id, new Error(msg));
-      }
-      return json.result?.response || '';
-    } catch (err) {
-      if (wasTimedOut()) {
-        throw new ProviderExecutionError({
-          providerId: this.id,
-          category: 'timeout',
-          message: 'Cloudflare Workers AI timed out.',
-        });
-      }
-      throw classifyProviderError(this.id, err);
-    } finally {
-      cleanup();
-    }
+  private getExtraHeaders(): Record<string, string> {
+    return {
+      'HTTP-Referer': process.env.APP_URL || 'https://leaders-stories.app',
+      'X-Title': 'LEADERS STORIES',
+    };
   }
 
   async generateStoryTurn(req: ProviderGenerationRequest): Promise<StoryTurnResult> {
@@ -885,16 +1113,26 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
       prompt,
     } = buildStoryPromptParts(req.body);
 
-    const rawText = await this.invokeWorkersAi({
-      model,
-      systemInstruction: buildOpenAiCompatibleJsonInstruction(systemInstruction, castNames, isYoursCompanion),
-      userPrompt: prompt,
-      maxTokens: req.maxOutputTokens,
-      timeoutMs: req.timeoutMs,
-      abortSignal: req.abortSignal,
-    });
+    const { content, modelUsed } = await this.keyPool.execute(req.abortSignal, (apiKey) =>
+      invokeOpenAiCompatibleChat({
+        providerId: this.id,
+        endpoint: OpenRouterProviderAdapter.ENDPOINT,
+        apiKey,
+        model,
+        systemInstruction: buildOpenAiCompatibleJsonInstruction(
+          systemInstruction,
+          castNames,
+          isYoursCompanion
+        ),
+        userPrompt: prompt,
+        maxTokens: req.maxOutputTokens,
+        timeoutMs: req.timeoutMs,
+        abortSignal: req.abortSignal,
+        extraHeaders: this.getExtraHeaders(),
+      })
+    );
 
-    const payload = normalizeStoryTurnPayload(rawText, currentScene, [], {
+    const payload = normalizeStoryTurnPayload(content, currentScene, [], {
       castNames,
       isYoursCompanion,
     });
@@ -902,14 +1140,21 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
       throw new ProviderExecutionError({
         providerId: this.id,
         category: 'invalid_response',
-        message: 'Empty story response from Cloudflare Workers AI.',
+        message: 'Empty story response from OpenRouter.',
+      });
+    }
+    if (isAiPolicyRefusal(payload.beats, content)) {
+      throw new ProviderExecutionError({
+        providerId: this.id,
+        category: 'invalid_response',
+        message: 'OpenRouter returned a policy refusal instead of in-character story.',
       });
     }
     return {
       ...payload,
       responseSource: 'ai',
       providerUsed: this.id,
-      modelUsed: model,
+      modelUsed,
     };
   }
 
@@ -925,7 +1170,449 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
   async generateSuggestions(req: ProviderGenerationRequest): Promise<string[]> {
     const model = this.resolveModel(req.model);
     const { systemInstruction, prompt } = buildSuggestionsPromptParts(req.body);
-    const rawText = await this.invokeWorkersAi({
+    const { content } = await this.keyPool.execute(req.abortSignal, (apiKey) =>
+      invokeOpenAiCompatibleChat({
+        providerId: this.id,
+        endpoint: OpenRouterProviderAdapter.ENDPOINT,
+        apiKey,
+        model,
+        systemInstruction,
+        userPrompt: prompt,
+        maxTokens: 240,
+        timeoutMs: Math.min(req.timeoutMs, 10000),
+        abortSignal: req.abortSignal,
+        extraHeaders: this.getExtraHeaders(),
+      })
+    );
+    const parsed = extractJsonObject(content) as { suggestions?: unknown[] };
+    return Array.isArray(parsed.suggestions)
+      ? parsed.suggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 4)
+      : [];
+  }
+}
+
+// --- 4. Standby Free Provider: Mistral AI Free Experiment Tier (No card required) ---
+export class MistralProviderAdapter implements AiProviderAdapter {
+  readonly id: AiProviderId = 'mistral';
+  readonly label = 'Mistral AI';
+  readonly defaultModel = 'mistral-small-latest';
+  readonly supportedModels = ['mistral-small-latest', 'open-mistral-nemo'] as const;
+
+  private static readonly ENDPOINT = 'https://api.mistral.ai/v1/chat/completions';
+
+  private readonly keyPool = new RotatingCredentialPool<string>(
+    'mistral',
+    () => collectEnvSecrets(['MISTRAL_API_KEY'], ['MISTRAL_API_KEYS'], ['MY_MISTRAL_API_KEY']),
+    (k) => k
+  );
+
+  isConfigured(): boolean {
+    return this.keyPool.hasAny();
+  }
+
+  private resolveModel(requestedModel: string): string {
+    const candidate = (requestedModel || '').trim();
+    if ((this.supportedModels as readonly string[]).includes(candidate)) {
+      return candidate;
+    }
+    return this.defaultModel;
+  }
+
+  async generateStoryTurn(req: ProviderGenerationRequest): Promise<StoryTurnResult> {
+    const model = this.resolveModel(req.model);
+    const {
+      currentScene,
+      castNames,
+      isYoursCompanion,
+      systemInstruction,
+      prompt,
+    } = buildStoryPromptParts(req.body);
+
+    const { content, modelUsed } = await this.keyPool.execute(req.abortSignal, (apiKey) =>
+      invokeOpenAiCompatibleChat({
+        providerId: this.id,
+        endpoint: MistralProviderAdapter.ENDPOINT,
+        apiKey,
+        model,
+        systemInstruction: buildOpenAiCompatibleJsonInstruction(
+          systemInstruction,
+          castNames,
+          isYoursCompanion
+        ),
+        userPrompt: prompt,
+        maxTokens: req.maxOutputTokens,
+        timeoutMs: req.timeoutMs,
+        abortSignal: req.abortSignal,
+      })
+    );
+
+    const payload = normalizeStoryTurnPayload(content, currentScene, [], {
+      castNames,
+      isYoursCompanion,
+    });
+    if (payload.beats.length === 0) {
+      throw new ProviderExecutionError({
+        providerId: this.id,
+        category: 'invalid_response',
+        message: 'Empty story response from Mistral AI.',
+      });
+    }
+    if (isAiPolicyRefusal(payload.beats, content)) {
+      throw new ProviderExecutionError({
+        providerId: this.id,
+        category: 'invalid_response',
+        message: 'Mistral AI returned a policy refusal instead of in-character story.',
+      });
+    }
+    return {
+      ...payload,
+      responseSource: 'ai',
+      providerUsed: this.id,
+      modelUsed,
+    };
+  }
+
+  async generateStoryTurnStream(
+    req: ProviderGenerationRequest,
+    callbacks: AiStreamCallbacks
+  ): Promise<StoryTurnResult> {
+    const result = await this.generateStoryTurn(req);
+    result.beats.forEach((beat, index) => callbacks.onBeat({ index, beat }));
+    return result;
+  }
+
+  async generateSuggestions(req: ProviderGenerationRequest): Promise<string[]> {
+    const model = this.resolveModel(req.model);
+    const { systemInstruction, prompt } = buildSuggestionsPromptParts(req.body);
+    const { content } = await this.keyPool.execute(req.abortSignal, (apiKey) =>
+      invokeOpenAiCompatibleChat({
+        providerId: this.id,
+        endpoint: MistralProviderAdapter.ENDPOINT,
+        apiKey,
+        model,
+        systemInstruction,
+        userPrompt: prompt,
+        maxTokens: 240,
+        timeoutMs: Math.min(req.timeoutMs, 10000),
+        abortSignal: req.abortSignal,
+      })
+    );
+    const parsed = extractJsonObject(content) as { suggestions?: unknown[] };
+    return Array.isArray(parsed.suggestions)
+      ? parsed.suggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 4)
+      : [];
+  }
+}
+
+// --- 5. Standby Free Provider: Cloudflare Workers AI REST API (Multi-account pool + model discovery) ---
+export class CloudflareProviderAdapter implements AiProviderAdapter {
+  readonly id: AiProviderId = 'cloudflare';
+  readonly label = 'Cloudflare Workers AI';
+  readonly defaultModel = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+  readonly supportedModels = [
+    '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    '@cf/meta/llama-3.1-8b-instruct-fp8',
+    '@cf/meta/llama-3.2-3b-instruct',
+  ] as const;
+
+  private static readonly DISCOVERY_TTL_MS = 15 * 60_000;
+  private discoveredModelCache: {
+    accountMarker: string;
+    models: string[];
+    expiresAt: number;
+  } | null = null;
+
+  private readonly accountPool = new RotatingCredentialPool<{ accountId: string; apiToken: string }>(
+    'cloudflare',
+    () => collectCloudflareAccounts(),
+    (item) => `${item.accountId}:${item.apiToken}`
+  );
+
+  isConfigured(): boolean {
+    return this.accountPool.hasAny();
+  }
+
+  private resolveModel(requestedModel: string): string {
+    const candidate = (requestedModel || '').trim();
+    if (
+      (this.supportedModels as readonly string[]).includes(candidate) ||
+      this.discoveredModelCache?.models.includes(candidate)
+    ) {
+      return candidate;
+    }
+    return this.discoveredModelCache?.models[0] || this.defaultModel;
+  }
+
+  private async discoverAvailableChatModels(
+    creds: { accountId: string; apiToken: string },
+    abortSignal: AbortSignal
+  ): Promise<string[]> {
+    const accountMarker = creds.accountId;
+    const now = Date.now();
+    if (
+      this.discoveredModelCache &&
+      this.discoveredModelCache.accountMarker === accountMarker &&
+      now < this.discoveredModelCache.expiresAt
+    ) {
+      return this.discoveredModelCache.models;
+    }
+
+    try {
+      const searchUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(creds.accountId)}/ai/models/search?task=${encodeURIComponent('Text Generation')}&per_page=50`;
+      const resp = await fetch(searchUrl, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${creds.apiToken}` },
+        signal: AbortSignal.any([abortSignal, AbortSignal.timeout(5000)]),
+      });
+      if (resp.status === 401 || resp.status === 403) {
+        const errText = await resp.text().catch(() => '');
+        throw classifyProviderError(this.id, new Error(errText || `HTTP ${resp.status}`), resp.status);
+      }
+      if (!resp.ok) {
+        return [];
+      }
+      const json = (await resp.json()) as {
+        success?: boolean;
+        result?: { name?: string; id?: string; properties?: { property_id?: string; value?: unknown }[] }[];
+      };
+      const candidates = (json.result || [])
+        .map((m) => (m?.name || m?.id || '').trim())
+        .filter((name) => {
+          if (!name || !name.startsWith('@')) return false;
+          if (/guard|lora|reasoning|deepseek-r1|qwq|sql|coder/i.test(name)) return false;
+          return /instruct|it\b|chat/i.test(name);
+        });
+
+      const preferredOrder = [
+        '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+        '@cf/meta/llama-3.1-8b-instruct-fp8',
+        '@cf/meta/llama-3.2-3b-instruct',
+        '@cf/google/gemma-3-12b-it',
+        '@cf/meta/llama-3.1-8b-instruct-fast',
+        '@cf/meta/llama-3.1-8b-instruct',
+      ];
+      const ordered = Array.from(
+        new Set([...preferredOrder.filter((m) => candidates.includes(m)), ...candidates])
+      );
+      if (ordered.length > 0) {
+        this.discoveredModelCache = {
+          accountMarker,
+          models: ordered,
+          expiresAt: now + CloudflareProviderAdapter.DISCOVERY_TTL_MS,
+        };
+      }
+      return ordered;
+    } catch (err) {
+      if (err instanceof ProviderExecutionError && err.category === 'auth_error') {
+        throw err;
+      }
+      return [];
+    }
+  }
+
+  private extractCloudflareText(json: {
+    result?: {
+      response?: unknown;
+      choices?: { message?: { content?: unknown } }[];
+    };
+  }): string {
+    const rawResp = json?.result?.response;
+    if (typeof rawResp === 'string') {
+      return rawResp;
+    }
+    if (rawResp && typeof rawResp === 'object') {
+      return JSON.stringify(rawResp);
+    }
+    const choiceContent = json?.result?.choices?.[0]?.message?.content;
+    if (typeof choiceContent === 'string') {
+      return choiceContent;
+    }
+    if (Array.isArray(choiceContent)) {
+      return choiceContent
+        .map((part) => (part && typeof part === 'object' && 'text' in part ? String((part as { text?: unknown }).text || '') : ''))
+        .join('');
+    }
+    return '';
+  }
+
+  private formatCloudflareErrorText(
+    status: number,
+    rawBodyText: string,
+    parsedErrors?: { code?: number; message?: string }[]
+  ): string {
+    if (Array.isArray(parsedErrors) && parsedErrors.length > 0) {
+      const first = parsedErrors[0];
+      const codeStr = typeof first?.code === 'number' ? `code:${first.code} ` : '';
+      const msgStr = first?.message || '';
+      if (codeStr || msgStr) return `${codeStr}${msgStr}`.trim();
+    }
+    if (rawBodyText) {
+      try {
+        const parsed = JSON.parse(rawBodyText) as { errors?: { code?: number; message?: string }[]; message?: string };
+        const first = parsed.errors?.[0];
+        if (first?.message || typeof first?.code === 'number') {
+          return `${typeof first.code === 'number' ? `code:${first.code} ` : ''}${first.message || ''}`.trim();
+        }
+        if (parsed.message) return parsed.message;
+      } catch {
+        // Use raw text below
+      }
+      return rawBodyText;
+    }
+    return `HTTP ${status}`;
+  }
+
+  private async invokeWorkersAi(params: {
+    model: string;
+    systemInstruction: string;
+    userPrompt: string;
+    maxTokens: number;
+    timeoutMs: number;
+    abortSignal: AbortSignal;
+  }): Promise<{ content: string; modelUsed: string }> {
+    return this.accountPool.execute(params.abortSignal, async (creds) => {
+      const { controller, cleanup, wasTimedOut } = await linkTimeoutAndParentAbort(
+        params.abortSignal,
+        params.timeoutMs
+      );
+
+      const runForModel = async (modelId: string) => {
+        const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(creds.accountId)}/ai/run/${modelId}`;
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${creds.apiToken}`,
+          },
+          body: JSON.stringify({
+            messages: [
+              { role: 'system', content: params.systemInstruction },
+              { role: 'user', content: params.userPrompt },
+            ],
+            max_tokens: Math.min(Math.max(params.maxTokens, 450), 850),
+            temperature: 0.78,
+          }),
+          signal: controller.signal,
+        });
+
+        const retryAfter = resp.headers.get('retry-after');
+        const rawText = await resp.text().catch(() => '');
+        if (!resp.ok) {
+          const msg = this.formatCloudflareErrorText(resp.status, rawText);
+          return { ok: false as const, status: resp.status, retryAfter, msg };
+        }
+
+        let json: {
+          success?: boolean;
+          result?: { response?: unknown; choices?: { message?: { content?: unknown } }[] };
+          errors?: { code?: number; message?: string }[];
+        };
+        try {
+          json = JSON.parse(rawText || '{}');
+        } catch {
+          return { ok: true as const, content: rawText, modelUsed: modelId };
+        }
+
+        if (json.success === false) {
+          const msg = this.formatCloudflareErrorText(resp.status, rawText, json.errors);
+          return { ok: false as const, status: resp.status || 400, retryAfter, msg };
+        }
+
+        return {
+          ok: true as const,
+          content: this.extractCloudflareText(json),
+          modelUsed: modelId,
+        };
+      };
+
+      try {
+        let outcome = await runForModel(params.model);
+        if (!outcome.ok && (outcome.status === 400 || outcome.status === 404)) {
+          const discovered = await this.discoverAvailableChatModels(creds, controller.signal);
+          const alternate = discovered.find((m) => m !== params.model);
+          if (alternate) {
+            outcome = await runForModel(alternate);
+          }
+        }
+
+        if (!outcome.ok) {
+          throw classifyProviderError(this.id, new Error(outcome.msg), outcome.status, outcome.retryAfter);
+        }
+
+        return { content: outcome.content, modelUsed: outcome.modelUsed };
+      } catch (err) {
+        if (wasTimedOut()) {
+          throw new ProviderExecutionError({
+            providerId: this.id,
+            category: 'timeout',
+            message: 'Cloudflare Workers AI timed out.',
+          });
+        }
+        throw classifyProviderError(this.id, err);
+      } finally {
+        cleanup();
+      }
+    });
+  }
+
+  async generateStoryTurn(req: ProviderGenerationRequest): Promise<StoryTurnResult> {
+    const model = this.resolveModel(req.model);
+    const {
+      currentScene,
+      castNames,
+      isYoursCompanion,
+      systemInstruction,
+      prompt,
+    } = buildStoryPromptParts(req.body);
+
+    const { content, modelUsed } = await this.invokeWorkersAi({
+      model,
+      systemInstruction: buildOpenAiCompatibleJsonInstruction(systemInstruction, castNames, isYoursCompanion),
+      userPrompt: prompt,
+      maxTokens: req.maxOutputTokens,
+      timeoutMs: req.timeoutMs,
+      abortSignal: req.abortSignal,
+    });
+
+    const payload = normalizeStoryTurnPayload(content, currentScene, [], {
+      castNames,
+      isYoursCompanion,
+    });
+    if (payload.beats.length === 0) {
+      throw new ProviderExecutionError({
+        providerId: this.id,
+        category: 'invalid_response',
+        message: 'Empty story response from Cloudflare Workers AI.',
+      });
+    }
+    if (isAiPolicyRefusal(payload.beats, content)) {
+      throw new ProviderExecutionError({
+        providerId: this.id,
+        category: 'invalid_response',
+        message: 'Cloudflare Workers AI returned a policy refusal instead of in-character story.',
+      });
+    }
+    return {
+      ...payload,
+      responseSource: 'ai',
+      providerUsed: this.id,
+      modelUsed,
+    };
+  }
+
+  async generateStoryTurnStream(
+    req: ProviderGenerationRequest,
+    callbacks: AiStreamCallbacks
+  ): Promise<StoryTurnResult> {
+    const result = await this.generateStoryTurn(req);
+    result.beats.forEach((beat, index) => callbacks.onBeat({ index, beat }));
+    return result;
+  }
+
+  async generateSuggestions(req: ProviderGenerationRequest): Promise<string[]> {
+    const model = this.resolveModel(req.model);
+    const { systemInstruction, prompt } = buildSuggestionsPromptParts(req.body);
+    const { content } = await this.invokeWorkersAi({
       model,
       systemInstruction,
       userPrompt: prompt,
@@ -933,7 +1620,7 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
       timeoutMs: Math.min(req.timeoutMs, 10000),
       abortSignal: req.abortSignal,
     });
-    const parsed = extractJsonObject(rawText) as { suggestions?: unknown[] };
+    const parsed = extractJsonObject(content) as { suggestions?: unknown[] };
     return Array.isArray(parsed.suggestions)
       ? parsed.suggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 4)
       : [];
@@ -944,6 +1631,8 @@ export function createDefaultProviderAdapters(): Record<AiProviderId, AiProvider
   return {
     gemini: new GeminiProviderAdapter(),
     groq: new GroqProviderAdapter(),
+    openrouter: new OpenRouterProviderAdapter(),
+    mistral: new MistralProviderAdapter(),
     cloudflare: new CloudflareProviderAdapter(),
   };
 }

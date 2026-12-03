@@ -518,17 +518,6 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
                 } to-transparent`}
               />
 
-              {cardIdx === 0 && msg.responseSource === 'fallback' && (
-                <div
-                  className={`flex items-center gap-1.5 text-[10.5px] font-medium ${
-                    isYours ? 'text-sky-300/80' : 'text-amber-300/85'
-                  }`}
-                >
-                  <BookOpen className="w-3 h-3 shrink-0" />
-                  <span>Story Continuity Mode · Saved Progress</span>
-                </div>
-              )}
-
               {isLatestStoryMsg && cardIdx === 0 && metersToDisplay.length > 0 && (
                 <div
                   className={`flex flex-wrap items-center gap-x-4 gap-y-1.5 pb-2.5 border-b text-[12.5px] font-semibold tabular-nums ${
@@ -1115,18 +1104,12 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
   const [continuityBanner, setContinuityBanner] = useState<string | null>(null);
   const continuityNoticeShownRef = useRef(false);
   const updateContinuityBannerForTurn = (
-    responseSource: 'ai' | 'fallback',
+    _responseSource: 'ai' | 'fallback',
     offlineLocalFallback: boolean
   ) => {
-    if (responseSource === 'fallback') {
-      if (!continuityNoticeShownRef.current || offlineLocalFallback) {
-        continuityNoticeShownRef.current = true;
-        setContinuityBanner(
-          offlineLocalFallback
-            ? FRIENDLY_STORY_NOTICES.offlineSaved
-            : FRIENDLY_STORY_NOTICES.storyModeContinuing
-        );
-      }
+    if (offlineLocalFallback) {
+      continuityNoticeShownRef.current = true;
+      setContinuityBanner(FRIENDLY_STORY_NOTICES.offlineSaved);
     } else {
       continuityNoticeShownRef.current = false;
       setContinuityBanner(null);
@@ -1775,8 +1758,9 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
         const attemptCtrl = new AbortController();
         const linkAbort = () => attemptCtrl.abort();
         controller.signal.addEventListener('abort', linkAbort, { once: true });
-        const fallbackTimeout = setTimeout(() => attemptCtrl.abort(), 22000);
+        const fallbackTimeout = setTimeout(() => attemptCtrl.abort(), 30000);
 
+        let isHardBlockingError = false;
         try {
           const fallbackResp = await fetch('/api/story/turn', {
             method: 'POST',
@@ -1794,16 +1778,34 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             continue;
           }
 
-          const fallbackData = (await fallbackResp.json().catch(() => ({}))) as StoryTurnApiResponse;
+          const fallbackData = (await fallbackResp.json().catch(() => ({}))) as StoryTurnApiResponse & {
+            code?: string;
+          };
           const validBeats = extractValidStoryBeats(fallbackData.beats, effectiveCharacters);
           if (fallbackResp.ok && validBeats.length > 0) {
             return { ...fallbackData, beats: validBeats };
           }
+
+          const errCode = fallbackData.code || '';
+          isHardBlockingError =
+            fallbackResp.status === 400 ||
+            fallbackResp.status === 401 ||
+            fallbackResp.status === 403 ||
+            fallbackResp.status === 429 ||
+            errCode === 'USER_RATE_LIMITED' ||
+            errCode === 'MAINTENANCE_MODE' ||
+            errCode === 'ACCOUNT_BLOCKED' ||
+            errCode === 'EMAIL_NOT_VERIFIED' ||
+            errCode === 'INVALID_STORY_PAYLOAD' ||
+            errCode === 'STORY_CONTINUITY_UNAVAILABLE';
+
           const rawErr =
             fallbackData.error ||
             (fallbackResp.ok ? 'Empty story response' : 'Failed to generate next story scene.');
           lastFallbackErr = new Error(formatReadableError(rawErr, 'Failed to generate next story scene.'));
-          throw lastFallbackErr;
+          if (isHardBlockingError || attempt >= 1) {
+            throw lastFallbackErr;
+          }
         } catch (err) {
           if (controller.signal.aborted) {
             throw new DOMException('Aborted', 'AbortError');
@@ -1816,10 +1818,16 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                 ? err
                 : new Error(formatReadableError(err, 'Failed to generate next story scene.'));
           }
-          throw lastFallbackErr;
+          if (isHardBlockingError || attempt >= 1) {
+            throw lastFallbackErr;
+          }
         } finally {
           clearTimeout(fallbackTimeout);
           controller.signal.removeEventListener('abort', linkAbort);
+        }
+
+        if (attempt === 0 && !controller.signal.aborted) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 350));
         }
       }
       throw lastFallbackErr;
@@ -1840,7 +1848,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
     };
 
     try {
-      armWatchdog(20000);
+      armWatchdog(35000);
       let response = await fetch('/api/story/turn-stream', {
         method: 'POST',
         headers: {
@@ -1853,7 +1861,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
 
       if (response.status === 401) {
         activeToken = await getFreshIdToken(user, true);
-        armWatchdog(20000);
+        armWatchdog(35000);
         response = await fetch('/api/story/turn-stream', {
           method: 'POST',
           headers: {
@@ -1869,8 +1877,25 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
       if (!response.ok || !contentType.includes('text/event-stream') || !response.body) {
         if (watchdogTimer) clearTimeout(watchdogTimer);
         if (!response.ok && !contentType.includes('text/event-stream')) {
-          const errJson = (await response.json().catch(() => ({}))) as { error?: string };
-          throw new Error(formatReadableError(errJson.error, 'Failed to generate next story scene.'));
+          const errJson = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
+          const blockingCodes = new Set([
+            'USER_RATE_LIMITED',
+            'MAINTENANCE_MODE',
+            'ACCOUNT_BLOCKED',
+            'EMAIL_NOT_VERIFIED',
+            'INVALID_STORY_PAYLOAD',
+            'STORY_CONTINUITY_UNAVAILABLE',
+          ]);
+          const shouldThrowDirectly =
+            response.status === 400 ||
+            response.status === 401 ||
+            response.status === 403 ||
+            response.status === 429 ||
+            (errJson.code ? blockingCodes.has(errJson.code) : false) ||
+            (Boolean(errJson.error) && response.status < 502);
+          if (shouldThrowDirectly) {
+            throw new Error(formatReadableError(errJson.error, 'Failed to generate next story scene.'));
+          }
         }
         return await requestJsonFallback();
       }
@@ -1941,7 +1966,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
 
       try {
         while (true) {
-          armWatchdog(20000);
+          armWatchdog(35000);
           const { value, done } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
@@ -3113,6 +3138,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
             language: preferredLanguage,
             sceneIndex,
             currentScene,
+            meters,
             recentMessages: messages.filter((m) => !isPlaceholderStoryMessage(m)).slice(-4),
           });
       if (list.length > 0) {
@@ -3129,6 +3155,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
         language: preferredLanguage,
         sceneIndex,
         currentScene,
+        meters,
         recentMessages: messages.filter((m) => !isPlaceholderStoryMessage(m)).slice(-4),
       });
       setSuggestions(localList);
@@ -3946,8 +3973,8 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                 </span>
                 <span>
                   {isYours
-                    ? `${primaryChar?.name || 'She'} is replying...`
-                    : 'Characters are reacting...'}
+                    ? `${primaryChar?.name || 'She'} is typing...`
+                    : `${effectiveCharacters[0]?.name || 'Replying'} is typing...`}
                 </span>
               </div>
             </div>

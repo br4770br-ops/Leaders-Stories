@@ -110,9 +110,9 @@ service cloud.firestore {
         && data.accentColor is string && data.accentColor.size() >= 4 && data.accentColor.size() <= 16
         && (!('enableVoiceInput' in data) || data.enableVoiceInput is bool)
         && (!('enableAiSuggestions' in data) || data.enableAiSuggestions is bool)
-        && (!('primaryAiProvider' in data) || (data.primaryAiProvider is string && data.primaryAiProvider in ['gemini', 'groq', 'cloudflare']))
+        && (!('primaryAiProvider' in data) || (data.primaryAiProvider is string && data.primaryAiProvider in ['gemini', 'groq', 'openrouter', 'mistral', 'cloudflare']))
         && (!('primaryAiModel' in data) || (data.primaryAiModel is string && data.primaryAiModel.size() <= 80))
-        && (!('secondaryAiProvider' in data) || (data.secondaryAiProvider is string && data.secondaryAiProvider in ['none', 'gemini', 'groq', 'cloudflare']))
+        && (!('secondaryAiProvider' in data) || (data.secondaryAiProvider is string && data.secondaryAiProvider in ['none', 'gemini', 'groq', 'openrouter', 'mistral', 'cloudflare']))
         && (!('secondaryAiModel' in data) || (data.secondaryAiModel is string && data.secondaryAiModel.size() <= 80))
         && (!('primaryProviderEnabled' in data) || data.primaryProviderEnabled is bool)
         && (!('secondaryProviderEnabled' in data) || data.secondaryProviderEnabled is bool)

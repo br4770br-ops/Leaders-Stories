@@ -294,11 +294,21 @@ async function getAppSettingsCached(forceRefresh = false): Promise<{
     'LEADERS STORIES is temporarily undergoing maintenance. Please check back shortly.';
 
   const cooldownMinutes = readFsNumber(fields, 'aiCooldownMinutes');
+  const rawPrimaryModel = readFsString(fields, 'primaryAiModel');
+  const normalizedPrimaryModel =
+    rawPrimaryModel === 'gemini-3.1-flash-lite'
+      ? DEFAULT_RUNTIME_AI_CONFIG.primaryModel
+      : rawPrimaryModel;
+  const rawSecondaryModel = readFsString(fields, 'secondaryAiModel');
+  const normalizedSecondaryModel =
+    rawSecondaryModel === 'llama-3.1-8b-instant'
+      ? DEFAULT_RUNTIME_AI_CONFIG.secondaryModel
+      : rawSecondaryModel;
   const runtimeAiConfig = clampRuntimeAiConfig({
     primaryProvider: readFsString(fields, 'primaryAiProvider') as AiProviderId | undefined,
-    primaryModel: readFsString(fields, 'primaryAiModel'),
+    primaryModel: normalizedPrimaryModel,
     secondaryProvider: readFsString(fields, 'secondaryAiProvider') as 'none' | AiProviderId | undefined,
-    secondaryModel: readFsString(fields, 'secondaryAiModel'),
+    secondaryModel: normalizedSecondaryModel,
     primaryEnabled: readFsBoolean(fields, 'primaryProviderEnabled'),
     secondaryEnabled: readFsBoolean(fields, 'secondaryProviderEnabled'),
     fallbackStoryModeEnabled: readFsBoolean(fields, 'fallbackStoryModeEnabled'),
@@ -419,6 +429,8 @@ async function startServer() {
       ok: true,
       hasGeminiKey: snapshots.find((s) => s.id === 'gemini')?.configured ?? false,
       hasGroqKey: snapshots.find((s) => s.id === 'groq')?.configured ?? false,
+      hasOpenRouterKey: snapshots.find((s) => s.id === 'openrouter')?.configured ?? false,
+      hasMistralKey: snapshots.find((s) => s.id === 'mistral')?.configured ?? false,
       hasCloudflareKey: snapshots.find((s) => s.id === 'cloudflare')?.configured ?? false,
       firebaseProjectId: firebaseProjectId || null,
     });

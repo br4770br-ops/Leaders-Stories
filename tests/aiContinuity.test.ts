@@ -5,8 +5,13 @@ import {
   ContinuityUnavailableError,
   UserRateLimitError,
 } from '../server/ai/orchestrator.ts';
-import { buildStoryPromptParts } from '../server/ai/promptBuilder.ts';
-import { classifyProviderError } from '../server/ai/providers.ts';
+import {
+  buildStoryPromptParts,
+  buildSuggestionsPromptParts,
+  isAiPolicyRefusal,
+  normalizeStoryTurnPayload,
+} from '../server/ai/promptBuilder.ts';
+import { classifyProviderError, createDefaultProviderAdapters } from '../server/ai/providers.ts';
 import {
   ProviderExecutionError,
   type AiProviderAdapter,
@@ -1191,6 +1196,525 @@ test('22. HTTP 404 model_not_found skips retries, cools down failing model witho
   assert.equal(s2.providerUsed, 'cloudflare');
   assert.equal(groqCalls, 1);
 });
+
+test('23. 503 skips redundant retry when alternate model exists, standby cascades through OpenRouter & Mistral, and multi-key pools detect env lists', async () => {
+  const geminiModelsCalled: string[] = [];
+  const multiModelGemini503: AiProviderAdapter = {
+    id: 'gemini',
+    label: 'Google Gemini',
+    defaultModel: 'gemini-4-hydrogen',
+    supportedModels: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
+    isConfigured: () => true,
+    async generateStoryTurnStream(req, callbacks) {
+      geminiModelsCalled.push(req.model);
+      if (req.model === 'gemini-3.1-flash-lite') {
+        throw new ProviderExecutionError({
+          providerId: 'gemini',
+          category: 'server_error',
+          message: 'gemini server_error (503)',
+          statusCode: 503,
+        });
+      }
+      const res: StoryTurnResult = {
+        beats: [{ type: 'dialogue', speakerName: 'Isha Kapoor', text: `Live via ${req.model}` }],
+        newCharacters: [],
+        meterChanges: [],
+        newScene: 'Library',
+        newMemory: { shouldSave: false },
+        storyChoices: ['Continue'],
+        endingTriggered: '',
+        responseSource: 'ai',
+        providerUsed: 'gemini',
+        modelUsed: req.model,
+      };
+      res.beats.forEach((beat, index) => callbacks.onBeat({ index, beat }));
+      return res;
+    },
+    async generateStoryTurn(req) {
+      return this.generateStoryTurnStream(req, { onBeat: () => {}, onPartial: () => {}, onReset: () => {} });
+    },
+    async generateSuggestions() {
+      return ['Continue'];
+    },
+  };
+
+  // Even with retryLimit: 1, gemini-3.1-flash-lite 503 jumps straight to gemini-4-hydrogen without retrying 503
+  const orchestrator = new AiOrchestrator({
+    adapters: {
+      gemini: multiModelGemini503,
+      groq: makeFakeAdapter('groq', { configured: false }),
+      openrouter: makeFakeAdapter('openrouter', { configured: false }),
+      mistral: makeFakeAdapter('mistral', { configured: false }),
+      cloudflare: makeFakeAdapter('cloudflare', { configured: false }),
+    },
+  });
+
+  const t1 = await orchestrator.executeStoryTurn({
+    uid: 'u_503_skip',
+    body: makeSampleBody({ requestId: 'req_503_1' }),
+    config: { primaryModel: 'gemini-3.1-flash-lite', retryLimit: 1 },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(t1.modelUsed, 'gemini-4-hydrogen');
+  assert.deepEqual(geminiModelsCalled, ['gemini-3.1-flash-lite', 'gemini-4-hydrogen']);
+
+  // Standby chain: Gemini quota -> Groq quota -> OpenRouter succeeds -> Mistral takes over if OpenRouter fails
+  let openRouterShouldFail = false;
+  const openRouterQuota = makeFakeAdapter('openrouter');
+  const openRouterDynamic = makeFakeAdapter('openrouter', {
+    handler: async () => {
+      if (openRouterShouldFail) {
+        throw new Error('429 daily limit exceeded');
+      }
+      return openRouterQuota.generateStoryTurn({
+        body: makeSampleBody(),
+        language: 'hinglish',
+        model: 'openrouter-default',
+        maxOutputTokens: 650,
+        timeoutMs: 12000,
+        abortSignal: new AbortController().signal,
+      });
+    },
+  });
+  const mistral = makeFakeAdapter('mistral');
+  const multiChainOrchestrator = new AiOrchestrator({
+    adapters: {
+      gemini: makeFakeAdapter('gemini', {
+        handler: async () => {
+          throw new Error('429 RESOURCE_EXHAUSTED GenerateRequestsPerDay');
+        },
+      }),
+      groq: makeFakeAdapter('groq', {
+        handler: async () => {
+          throw new Error('429 rate limit exceeded');
+        },
+      }),
+      openrouter: openRouterDynamic,
+      mistral,
+      cloudflare: makeFakeAdapter('cloudflare'),
+    },
+  });
+
+  const viaOpenRouter = await multiChainOrchestrator.executeStoryTurn({
+    uid: 'u_chain',
+    body: makeSampleBody({ requestId: 'req_chain_1' }),
+    config: { retryLimit: 0 },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(viaOpenRouter.providerUsed, 'openrouter');
+
+  openRouterShouldFail = true;
+  const viaMistral = await multiChainOrchestrator.executeStoryTurn({
+    uid: 'u_chain',
+    body: makeSampleBody({ requestId: 'req_chain_2' }),
+    config: { retryLimit: 0 },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(viaMistral.providerUsed, 'mistral');
+
+  // Verify env var multi-key pools detect GEMINI_API_KEYS, OPENROUTER_API_KEY, MISTRAL_API_KEY, CLOUDFLARE_ACCOUNTS
+  const prevEnv = {
+    GEMINI_API_KEYS: process.env.GEMINI_API_KEYS,
+    OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+    MISTRAL_API_KEY: process.env.MISTRAL_API_KEY,
+    CLOUDFLARE_ACCOUNTS: process.env.CLOUDFLARE_ACCOUNTS,
+  };
+  try {
+    process.env.GEMINI_API_KEYS = 'key_one_test, key_two_test';
+    process.env.OPENROUTER_API_KEY = 'sk-or-test-key';
+    process.env.MISTRAL_API_KEY = 'mistral-test-key';
+    process.env.CLOUDFLARE_ACCOUNTS = '1234567890abcdef1234567890abcdef:cf_token_test';
+    const adapters = createDefaultProviderAdapters();
+    assert.equal(adapters.gemini.isConfigured(), true);
+    assert.equal(adapters.openrouter.isConfigured(), true);
+    assert.equal(adapters.mistral.isConfigured(), true);
+    assert.equal(adapters.cloudflare.isConfigured(), true);
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('24. normalizeStoryTurnPayload recovers plain conversational replies from open models cleanly', () => {
+  const recovered = normalizeStoryTurnPayload(
+    '*Isha smiles softly and glances up from her notes.* Isha: "Sach mein? Phir chalo coffee peete hain."',
+    'Library',
+    [],
+    { castNames: ['Isha Kapoor'], isYoursCompanion: true }
+  );
+  assert.equal(recovered.beats.length, 2);
+  assert.equal(recovered.beats[0].type, 'narration');
+  assert.equal(recovered.beats[1].type, 'dialogue');
+  assert.equal(recovered.beats[1].speakerName, 'Isha Kapoor');
+  assert.equal(recovered.beats[1].text, 'Sach mein? Phir chalo coffee peete hain.');
+
+  const emptyBroken = normalizeStoryTurnPayload('{invalid json', 'Library', [], {
+    castNames: ['Isha Kapoor'],
+  });
+  assert.equal(emptyBroken.beats.length, 0);
+});
+
+test('25. Transient 503 errors recover within 30s (never 5-minute lockout), Cloudflare 400 classifies cleanly, and safeDetail redacts credentials', async () => {
+  // 1) Cloudflare 400 route/model errors and auth codes classify properly without leaking secrets
+  const cf400Model = classifyProviderError('cloudflare', new Error('code:7000 No route for that URI'), 400);
+  assert.equal(cf400Model.category, 'model_not_found');
+  assert.equal(cf400Model.statusCode, 400);
+
+  const cfAuth = classifyProviderError(
+    'cloudflare',
+    new Error('code:10000 Authentication error for Bearer sk-secretToken1234567890'),
+    400
+  );
+  assert.equal(cfAuth.category, 'auth_error');
+  assert.ok(!cfAuth.safeDetail?.includes('sk-secretToken1234567890'));
+
+  // 2) Transient 503 does NOT trigger a 5-minute config.cooldownMs lockout
+  let fakeNow = 2_000_000;
+  let geminiUp = false;
+  const gemini = makeFakeAdapter('gemini', {
+    handler: async () => {
+      if (!geminiUp) {
+        throw Object.assign(new Error('503 Service Unavailable'), { status: 503 });
+      }
+      return {
+        beats: [{ type: 'dialogue', speakerName: 'Isha Kapoor', text: 'Back online right away!' }],
+        newCharacters: [],
+        meterChanges: [],
+        newScene: 'Library',
+        newMemory: { shouldSave: false },
+        storyChoices: ['Continue'],
+        endingTriggered: '',
+        responseSource: 'ai',
+        providerUsed: 'gemini',
+        modelUsed: 'gemini-4-hydrogen',
+      };
+    },
+  });
+  const groq = makeFakeAdapter('groq');
+  const orchestrator = new AiOrchestrator({
+    adapters: {
+      gemini,
+      groq,
+      openrouter: makeFakeAdapter('openrouter', { configured: false }),
+      mistral: makeFakeAdapter('mistral', { configured: false }),
+      cloudflare: makeFakeAdapter('cloudflare', { configured: false }),
+    },
+    now: () => fakeNow,
+  });
+
+  const t1 = await orchestrator.executeStoryTurn({
+    uid: 'u_503_cooldown',
+    body: makeSampleBody({ requestId: 'req_503_cd_1' }),
+    config: { retryLimit: 0, cooldownMs: 5 * 60_000 },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(t1.providerUsed, 'groq');
+
+  // Within 35s, Gemini recovers (previously locked out for 300s!)
+  geminiUp = true;
+  fakeNow += 35_000;
+  const t2 = await orchestrator.executeStoryTurn({
+    uid: 'u_503_cooldown',
+    body: makeSampleBody({ requestId: 'req_503_cd_2' }),
+    config: { retryLimit: 0, cooldownMs: 5 * 60_000 },
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(t2.providerUsed, 'gemini');
+});
+
+test('26. High-romance Scene 60+ continuity & promptBuilder answer direct desire questions warmly in 1st-person Hinglish without Bhai or numeric step leakage', () => {
+  const romanceBody = makeSampleBody({
+    language: 'hinglish',
+    currentScene: 'College Library Hallway',
+    sceneIndex: 60,
+    userMessage: 'Isha se puchho ki woh kya chahti hai',
+    relationshipMeters: [
+      { id: 'love', label: 'Love', emoji: '❤️', value: 100, min: 0, max: 100 },
+      { id: 'hate', label: 'Hate', emoji: '💔', value: 1, min: 0, max: 100 },
+      { id: 'trust', label: 'Trust', emoji: '🤝', value: 94, min: 0, max: 100 },
+    ],
+  });
+
+  // 1) Prompt builder surfaces full meter labels, anti-"Bhai" romantic tone, and direct answering of 3rd-person choices
+  const promptParts = buildStoryPromptParts(romanceBody);
+  assert.ok(promptParts.prompt.includes('Love:100/100'));
+  assert.ok(promptParts.prompt.includes('Hate:1/100'));
+  assert.ok(promptParts.prompt.includes('Trust:94/100'));
+  assert.match(promptParts.systemInstruction, /never call a romantic interest "Bhai"/i);
+  assert.match(promptParts.systemInstruction, /3rd-person choice prompt/i);
+  assert.match(promptParts.systemInstruction, /storyChoices.*Hinglish/i);
+
+  const suggParts = buildSuggestionsPromptParts(romanceBody);
+  assert.match(suggParts.systemInstruction, /1st-person chat replies/i);
+  assert.match(suggParts.systemInstruction, /Hinglish/i);
+
+  // 2) Story Continuity answers "Isha se puchho ki woh kya chahti hai" directly with romantic warmth
+  const desireTurn = generateFallbackStoryTurn({
+    story: romanceBody.story!,
+    language: 'hinglish',
+    currentScene: romanceBody.currentScene || 'College Library Hallway',
+    sceneIndex: 60,
+    userMessage: romanceBody.userMessage || 'Isha se puchho ki woh kya chahti hai',
+    meters: romanceBody.relationshipMeters,
+  });
+  assert.equal(desireTurn.fallbackCategory, 'emotional');
+  const desireNarration = desireTurn.beats.find((b) => b.type === 'narration')?.text || '';
+  const desireDialogue = desireTurn.beats.find((b) => b.type === 'dialogue')?.text || '';
+  assert.ok(!/\b(bhai|bro|bhaiya)\b/i.test(desireDialogue), `Unexpected buddy slang: ${desireDialogue}`);
+  assert.ok(!/\b60\b|Morcha|Kadam \d/i.test(`${desireNarration} ${desireDialogue}`));
+  assert.match(desireDialogue.toLowerCase(), /(chahti|tum|saath|dil|waqt|sach)/);
+  assert.ok(desireTurn.storyChoices.length >= 2);
+  for (const choice of desireTurn.storyChoices) {
+    assert.ok(!/\b(se puchho|Ask Isha|Ask for a break|Push further)\b/i.test(choice), `Expected 1st-person Hinglish choice, got: ${choice}`);
+  }
+
+  // 3) Sustained Scene 60+ turns in fallback synthesis stay human without "Morcha 60" / "Kadam 60" / "At step 60"
+  const recentMessages: NonNullable<StoryTurnBody['recentMessages']> = [];
+  for (let i = 0; i < 16; i += 1) {
+    const userMsg = i % 2 === 0 ? 'Batao na, aage kya karein?' : 'Isha se puchho ki woh kya chahti hai';
+    recentMessages.push({ role: 'user', userText: userMsg });
+    const turn = generateFallbackStoryTurn({
+      story: romanceBody.story!,
+      language: 'hinglish',
+      currentScene: romanceBody.currentScene || 'College Library Hallway',
+      sceneIndex: 60 + i,
+      userMessage: userMsg,
+      meters: romanceBody.relationshipMeters,
+      recentMessages: recentMessages.slice(-10),
+    });
+    const combined = turn.beats.map((b) => b.text).join(' ');
+    assert.ok(!/\b(bhai|bro|bhaiya)\b/i.test(combined), `Unexpected Bhai/Bro at step ${60 + i}: ${combined}`);
+    assert.ok(!/\b(Morcha|Kadam|At step|By beat)\s*\d+/i.test(combined), `Numeric label leaked at step ${60 + i}: ${combined}`);
+    recentMessages.push({ role: 'story', beats: turn.beats });
+  }
+});
+
+test('27. Male Lead conjugation in Hinglish & Hindi, mood-aware suggestions, and Hindi Scene 60+ human continuity', () => {
+  const maleStory: NonNullable<StoryTurnBody['story']> = {
+    id: 'male-lead-test',
+    title: 'Midnight Studio',
+    tagline: 'Quiet tension over late-night sketches.',
+    about: 'Two architecture partners hiding feelings behind deadlines.',
+    setting: 'Architecture Studio',
+    primaryCategory: 'Romance',
+    tags: ['slow-burn', 'studio'],
+    isYoursCompanion: false,
+    characters: [
+      {
+        name: 'Aarav Verma',
+        age: '23',
+        gender: 'Male',
+        role: 'Studio Partner',
+        personality: 'Composed, protective, quietly observant',
+        speakingStyle: 'Calm, low-voiced, unhurried',
+        relationshipToUser: 'Partner',
+      },
+    ],
+  };
+
+  const highRomanceMeters = [
+    { id: 'love', label: 'Love', emoji: '❤️', value: 100, min: 0, max: 100 },
+    { id: 'hate', label: 'Hate', emoji: '💔', value: 1, min: 0, max: 100 },
+    { id: 'trust', label: 'Trust', emoji: '🤝', value: 94, min: 0, max: 100 },
+  ];
+
+  const feminineHinglishRe = /\b(chahti hoon|kar rahi|soch rahi|dekh rahi|bolti hai|muskurati hai|jhukti hai|aati hai|jaati hai)\b/i;
+  const feminineHindiRe = /(चाहती हूँ|करती है|देती है|रही हूँ|मुस्कुराती है|बोलती है|लेती है|रखती है|देखती है)/;
+
+  const hinglishPrompts = [
+    'Aarav se puchho ki woh kya chahta hai',
+    'Sorry Aarav, kal meri galti thi.',
+    'Tumhare saath rehna achha lagta hai, I love you.',
+    'Aaj bahut stressed aur udaas lag raha hai.',
+    'Kal ki studio submission aur project deadline ka kya hua?',
+    'Sach batao, tum mere baare mein kya sochte ho?',
+    'Aaj kaafi heavy lag raha hai sab kuch.',
+  ];
+
+  const hinglishHistory: NonNullable<StoryTurnBody['recentMessages']> = [];
+  for (let i = 0; i < 12; i += 1) {
+    const prompt = hinglishPrompts[i % hinglishPrompts.length];
+    hinglishHistory.push({ role: 'user', userText: prompt });
+    const turn = generateFallbackStoryTurn({
+      story: maleStory,
+      language: 'hinglish',
+      currentScene: 'Architecture Studio',
+      sceneIndex: 20 + i,
+      userMessage: prompt,
+      meters: highRomanceMeters,
+      recentMessages: hinglishHistory.slice(-10),
+    });
+    const combined = turn.beats.map((b) => b.text).join(' ');
+    assert.ok(!feminineHinglishRe.test(combined), `Male lead Hinglish feminine leakage at step ${20 + i}: ${combined}`);
+    assert.ok(!/\b(bhai|bro|bhaiya)\b/i.test(combined), `Unexpected Bhai/Bro for male romance at step ${20 + i}: ${combined}`);
+    hinglishHistory.push({ role: 'story', beats: turn.beats });
+  }
+
+  const hindiPrompts = [
+    'आरव से पूछो कि वह क्या चाहता है',
+    'माफ़ करना आरव, कल मेरी गलती थी।',
+    'तुम्हारे साथ अच्छा लगता है, तुम खास हो।',
+    'आज बहुत उदास और थका हुआ लग रहा है।',
+    'प्रोजेक्ट और कल के काम की फाइल कहाँ है?',
+    'बताओ न, तुम असल में क्या चाहते हो?',
+    'दिल थोड़ा भारी लग रहा है आज।',
+  ];
+
+  const hindiHistory: NonNullable<StoryTurnBody['recentMessages']> = [];
+  for (let i = 0; i < 12; i += 1) {
+    const prompt = hindiPrompts[i % hindiPrompts.length];
+    hindiHistory.push({ role: 'user', userText: prompt });
+    const turn = generateFallbackStoryTurn({
+      story: maleStory,
+      language: 'hindi',
+      currentScene: 'Architecture Studio',
+      sceneIndex: 60 + i,
+      userMessage: prompt,
+      meters: highRomanceMeters,
+      recentMessages: hindiHistory.slice(-10),
+    });
+    const combined = turn.beats.map((b) => b.text).join(' ');
+    assert.ok(!feminineHindiRe.test(combined), `Male lead Hindi feminine leakage at step ${60 + i}: ${combined}`);
+    assert.ok(!/भाई|तुमने अभी .* का ज़िक्र किया/.test(combined), `Robotic Hindi phrasing at step ${60 + i}: ${combined}`);
+    hindiHistory.push({ role: 'story', beats: turn.beats });
+  }
+
+  // Mood-aware fallback suggestions across all 3 languages (no buddy slang, no male-user assumption like chhodunga)
+  for (const lang of ['hinglish', 'hindi', 'english'] as const) {
+    const suggestions = generateFallbackSuggestions({
+      story: maleStory,
+      language: lang,
+      currentScene: 'Architecture Studio',
+      recentMessages: [
+        {
+          role: 'story',
+          beats: [
+            {
+              type: 'dialogue',
+              speakerName: 'Aarav Verma',
+              text: lang === 'hindi' ? 'मैं बस सच सुनना चाहता हूँ।' : 'Batao, kya chal raha hai?',
+            },
+          ],
+        },
+      ],
+      meters: highRomanceMeters,
+    });
+    assert.equal(suggestions.length, 3, `Expected 3 suggestions for ${lang}`);
+    for (const s of suggestions) {
+      assert.ok(s.trim().length > 4);
+      assert.ok(!/\b(bhai|bro|bhaiya|chhodunga)\b|भाई/.test(s), `Unexpected slang/gendered user assumption in ${lang}: ${s}`);
+    }
+  }
+});
+
+test('28. Consensual adult romance framing, policy-refusal detection & immediate failover, and intimate bedroom continuity', async () => {
+  // 1) Prompt builder includes 21+ fictional romance framing
+  const romParts = buildStoryPromptParts(
+    makeSampleBody({
+      language: 'hinglish',
+      currentScene: 'Bedroom at Night',
+      userMessage: 'Isha mere room me soyi hai, paas aakar kiss karo',
+      relationshipMeters: [
+        { id: 'love', label: 'Love', emoji: '❤️', value: 98, min: 0, max: 100 },
+        { id: 'trust', label: 'Trust', emoji: '🤝', value: 92, min: 0, max: 100 },
+      ],
+    })
+  );
+  assert.match(romParts.systemInstruction, /FICTIONAL ADULT ROMANCE \(21\+\)/i);
+
+  // 2) isAiPolicyRefusal catches AI assistant refusals but allows normal in-character rejections
+  assert.equal(
+    isAiPolicyRefusal([
+      { type: 'dialogue', speakerName: 'Isha Kapoor', text: "I'm sorry, I cannot fulfill this request or engage in romantic roleplay." },
+    ]),
+    true
+  );
+  assert.equal(
+    isAiPolicyRefusal([
+      { type: 'dialogue', speakerName: 'Isha Kapoor', text: 'Main ek AI hone ke naate is prakar ki chat nahi kar sakti.' },
+    ]),
+    true
+  );
+  assert.equal(
+    isAiPolicyRefusal([
+      { type: 'dialogue', speakerName: 'Isha Kapoor', text: 'Nahi, abhi ruko—pehle mujhe sach batao kya hua.' },
+    ]),
+    false
+  );
+
+  // 3) Orchestrator skips retry on a refusing model and immediately fails over to next healthy provider
+  let primaryCalls = 0;
+  let groqCalls = 0;
+  const orch = new AiOrchestrator({
+    adapters: {
+      gemini: makeFakeAdapter('gemini', {
+        handler: async () => {
+          primaryCalls += 1;
+          throw new ProviderExecutionError({
+            providerId: 'gemini',
+            category: 'invalid_response',
+            message: 'Google Gemini returned a policy refusal instead of in-character story.',
+          });
+        },
+      }),
+      groq: makeFakeAdapter('groq', {
+        handler: async () => {
+          groqCalls += 1;
+          return {
+            beats: [
+              { type: 'narration', text: 'Isha muskurate hue thoda aur paas aa jaati hai.' },
+              { type: 'dialogue', speakerName: 'Isha Kapoor', text: 'Aaj koi doori nahi... bas yahan mere paas raho.' },
+            ],
+            newCharacters: [],
+            meterChanges: [{ id: 'love', delta: 2 }],
+            newScene: 'Bedroom at Night',
+            newMemory: { shouldSave: false },
+            storyChoices: ['Bas yahin ruko mere paas'],
+            endingTriggered: '',
+            responseSource: 'ai',
+            providerUsed: 'groq',
+            modelUsed: 'llama-3.3-70b-versatile',
+          };
+        },
+      }),
+    },
+  });
+
+  const turnRes = await orch.executeStoryTurn({
+    uid: 'u_romance_failover',
+    config: { retryLimit: 2 },
+    body: makeSampleBody({
+      requestId: 'req_romance_failover',
+      userMessage: 'Isha ko kiss karo aur paas aao',
+    }),
+    abortSignal: new AbortController().signal,
+  });
+  assert.equal(primaryCalls, 1, 'Policy refusal must skip same-model retry and failover immediately');
+  assert.equal(groqCalls, 1);
+  assert.equal(turnRes.providerUsed, 'groq');
+
+  // 4) Fallback Story Continuity handles bedroom/closeness cues warmly without exiting scene or nagging about dinner
+  const fallbackRomance = generateFallbackStoryTurn({
+    story: makeSampleBody().story!,
+    language: 'hinglish',
+    currentScene: 'Bedroom at Night',
+    sceneIndex: 1,
+    userMessage: 'Isha mere room me soyi hai, paas aakar kiss karo',
+    meters: [
+      { id: 'love', label: 'Love', value: 98, min: 0, max: 100 },
+      { id: 'trust', label: 'Trust', value: 92, min: 0, max: 100 },
+    ],
+  });
+  assert.equal(fallbackRomance.fallbackCategory, 'emotional');
+  const combinedText = fallbackRomance.beats.map((b) => b.text).join(' ').toLowerCase();
+  assert.ok(/(paas|qareeb|sukoon|saath|doori|rok)/.test(combinedText), `Expected tender romantic reply, got: ${combinedText}`);
+  assert.ok(!/(dikhana bhi hoga|khana|canteen)/.test(combinedText));
+});
+
+
+
 
 
 

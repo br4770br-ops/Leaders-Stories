@@ -1,6 +1,6 @@
 import type { LanguageCode } from '../../src/types/story.ts';
 
-export type AiProviderId = 'gemini' | 'groq' | 'cloudflare';
+export type AiProviderId = 'gemini' | 'groq' | 'openrouter' | 'mistral' | 'cloudflare';
 
 export type NormalizedAiErrorCategory =
   | 'quota_exhausted'
@@ -31,7 +31,7 @@ export const DEFAULT_RUNTIME_AI_CONFIG: RuntimeAiConfig = {
   primaryProvider: 'gemini',
   primaryModel: 'gemini-4-hydrogen',
   secondaryProvider: 'groq',
-  secondaryModel: 'llama-3.1-8b-instant',
+  secondaryModel: 'llama-3.3-70b-versatile',
   primaryEnabled: true,
   secondaryEnabled: true,
   fallbackStoryModeEnabled: true,
@@ -136,6 +136,7 @@ export class ProviderExecutionError extends Error {
   readonly providerId: AiProviderId;
   readonly retryAfterMs: number;
   readonly statusCode?: number;
+  readonly safeDetail?: string;
 
   constructor(params: {
     providerId: AiProviderId;
@@ -143,6 +144,7 @@ export class ProviderExecutionError extends Error {
     message: string;
     retryAfterMs?: number;
     statusCode?: number;
+    safeDetail?: string;
   }) {
     super(params.message);
     this.name = 'ProviderExecutionError';
@@ -150,6 +152,7 @@ export class ProviderExecutionError extends Error {
     this.category = params.category;
     this.retryAfterMs = params.retryAfterMs ?? 0;
     this.statusCode = params.statusCode;
+    this.safeDetail = params.safeDetail;
   }
 }
 

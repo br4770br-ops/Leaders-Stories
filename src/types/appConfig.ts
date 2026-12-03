@@ -1,6 +1,6 @@
 export type ThemeMode = 'dark' | 'light';
 export type AnnouncementType = 'info' | 'warning' | 'success';
-export type AiProviderChoice = 'gemini' | 'groq' | 'cloudflare';
+export type AiProviderChoice = 'gemini' | 'groq' | 'openrouter' | 'mistral' | 'cloudflare';
 export type SecondaryAiProviderChoice = 'none' | AiProviderChoice;
 
 export interface AppSettingsConfig {
@@ -81,7 +81,7 @@ export const DEFAULT_APP_SETTINGS: AppSettingsConfig = {
   primaryAiProvider: 'gemini',
   primaryAiModel: 'gemini-4-hydrogen',
   secondaryAiProvider: 'groq',
-  secondaryAiModel: 'llama-3.1-8b-instant',
+  secondaryAiModel: 'llama-3.3-70b-versatile',
   primaryProviderEnabled: true,
   secondaryProviderEnabled: true,
   fallbackStoryModeEnabled: true,

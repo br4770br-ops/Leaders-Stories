@@ -1835,8 +1835,8 @@ export async function saveAppSettings(
 ): Promise<void> {
   const path = 'appConfig/settings';
   try {
-    const validPrimary = ['gemini', 'groq', 'cloudflare'];
-    const validSecondary = ['none', 'gemini', 'groq', 'cloudflare'];
+    const validPrimary = ['gemini', 'groq', 'openrouter', 'mistral', 'cloudflare'];
+    const validSecondary = ['none', 'gemini', 'groq', 'openrouter', 'mistral', 'cloudflare'];
     const payload = {
       appName: (settings.appName || DEFAULT_APP_SETTINGS.appName).trim().slice(0, 80),
       appSubtitle: (settings.appSubtitle || '').trim().slice(0, 200),
@@ -1868,7 +1868,7 @@ export async function saveAppSettings(
       secondaryAiProvider: validSecondary.includes(settings.secondaryAiProvider || '')
         ? settings.secondaryAiProvider
         : DEFAULT_APP_SETTINGS.secondaryAiProvider,
-      secondaryAiModel: (settings.secondaryAiModel || DEFAULT_APP_SETTINGS.secondaryAiModel || 'llama-3.1-8b-instant')
+      secondaryAiModel: (settings.secondaryAiModel || DEFAULT_APP_SETTINGS.secondaryAiModel || 'llama-3.3-70b-versatile')
         .trim()
         .slice(0, 80),
       primaryProviderEnabled:
