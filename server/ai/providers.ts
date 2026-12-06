@@ -1,4 +1,5 @@
 import { GoogleGenAI, HarmBlockThreshold, HarmCategory, ThinkingLevel, Type } from '@google/genai';
+import type { LanguageCode } from '../../src/types/story.ts';
 import {
   IncrementalBeatsExtractor,
   buildOpenAiCompatibleJsonInstruction,
@@ -7,6 +8,7 @@ import {
   buildSuggestionsPromptParts,
   extractJsonObject,
   isAiPolicyRefusal,
+  isLowQualityStoryOutput,
   normalizeStoryTurnPayload,
 } from './promptBuilder.ts';
 import {
@@ -369,6 +371,7 @@ async function invokeOpenAiCompatibleChat(params: {
   endpoint: string;
   apiKey: string;
   model: string;
+  language?: LanguageCode;
   systemInstruction: string;
   userPrompt: string;
   maxTokens: number;
@@ -382,6 +385,11 @@ async function invokeOpenAiCompatibleChat(params: {
     params.timeoutMs
   );
 
+  // Presence/frequency penalties distort shared Hinglish/Hindi BPE tokens ("hai", "mein", "ke", "ki")
+  // into broken gibberish. Keep penalties strictly for pure English and use steadier temperature for Indic scripts.
+  const allowPenalties = !params.language || params.language === 'english';
+  const resolvedTemperature = params.language && params.language !== 'english' ? 0.56 : 0.68;
+
   try {
     const sendRequest = async (modelId: string, useJsonFormat: boolean, usePenalties: boolean) => {
       const bodyPayload: Record<string, unknown> = {
@@ -390,7 +398,7 @@ async function invokeOpenAiCompatibleChat(params: {
           { role: 'system', content: params.systemInstruction },
           { role: 'user', content: params.userPrompt },
         ],
-        temperature: 0.82,
+        temperature: resolvedTemperature,
         max_tokens: params.maxTokens,
       };
       if (usePenalties) {
@@ -414,7 +422,7 @@ async function invokeOpenAiCompatibleChat(params: {
 
     const executeForModel = async (modelId: string) => {
       let useJson = true;
-      let usePenalties = true;
+      let usePenalties = allowPenalties;
       let resp = await sendRequest(modelId, useJson, usePenalties);
       let retryAfter = resp.headers.get('retry-after');
       if (!resp.ok && resp.status === 400) {
@@ -709,6 +717,13 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
               message: 'Google Gemini returned a policy refusal instead of in-character story.',
             });
           }
+          if (isLowQualityStoryOutput(payload.beats, req.body)) {
+            throw new ProviderExecutionError({
+              providerId: this.id,
+              category: 'invalid_response',
+              message: 'Google Gemini returned incoherent or repetitive story text.',
+            });
+          }
           return {
             ...payload,
             responseSource: 'ai',
@@ -716,7 +731,7 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
             modelUsed: model,
           };
         } catch (err) {
-          if (err instanceof ProviderExecutionError && err.message.includes('policy refusal')) {
+          if (err instanceof ProviderExecutionError && err.category === 'invalid_response') {
             throw err;
           }
           const salvaged = extractor.getExtractedBeats();
@@ -732,7 +747,11 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
               salvaged,
               { castNames, isYoursCompanion }
             );
-            if (partialPayload.beats.length > 0 && !isAiPolicyRefusal(partialPayload.beats)) {
+            if (
+              partialPayload.beats.length > 0 &&
+              !isAiPolicyRefusal(partialPayload.beats) &&
+              !isLowQualityStoryOutput(partialPayload.beats, req.body)
+            ) {
               return {
                 ...partialPayload,
                 responseSource: 'ai',
@@ -842,6 +861,13 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
             message: 'Google Gemini returned a policy refusal instead of in-character story.',
           });
         }
+        if (isLowQualityStoryOutput(payload.beats, req.body)) {
+          throw new ProviderExecutionError({
+            providerId: this.id,
+            category: 'invalid_response',
+            message: 'Google Gemini returned incoherent or repetitive story text.',
+          });
+        }
         return {
           ...payload,
           responseSource: 'ai',
@@ -944,7 +970,7 @@ export class GroqProviderAdapter implements AiProviderAdapter {
   readonly defaultModel = 'llama-3.3-70b-versatile';
   readonly supportedModels = [
     'llama-3.3-70b-versatile',
-    'llama-3.1-8b-instant',
+    'meta-llama/llama-4-scout-17b-16e-instruct',
   ] as const;
 
   private static readonly ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
@@ -1019,10 +1045,10 @@ export class GroqProviderAdapter implements AiProviderAdapter {
       const preferredOrder = [
         'llama-3.3-70b-versatile',
         'meta-llama/llama-4-scout-17b-16e-instruct',
-        'qwen/qwen3-32b',
         'openai/gpt-oss-20b',
-        'llama-3.1-8b-instant',
         'gemma2-9b-it',
+        'qwen/qwen3-32b',
+        'llama-3.1-8b-instant',
       ];
       const ordered = Array.from(
         new Set([
@@ -1061,6 +1087,7 @@ export class GroqProviderAdapter implements AiProviderAdapter {
         endpoint: GroqProviderAdapter.ENDPOINT,
         apiKey,
         model,
+        language: req.language,
         systemInstruction: buildOpenAiCompatibleJsonInstruction(
           systemInstruction,
           castNames,
@@ -1092,6 +1119,13 @@ export class GroqProviderAdapter implements AiProviderAdapter {
         message: 'Groq Cloud returned a policy refusal instead of in-character story.',
       });
     }
+    if (isLowQualityStoryOutput(payload.beats, req.body)) {
+      throw new ProviderExecutionError({
+        providerId: this.id,
+        category: 'invalid_response',
+        message: 'Groq Cloud returned incoherent or repetitive story text.',
+      });
+    }
     return {
       ...payload,
       responseSource: 'ai',
@@ -1118,6 +1152,7 @@ export class GroqProviderAdapter implements AiProviderAdapter {
         endpoint: GroqProviderAdapter.ENDPOINT,
         apiKey,
         model,
+        language: req.language,
         systemInstruction,
         userPrompt: prompt,
         maxTokens: 240,
@@ -1193,6 +1228,7 @@ export class OpenRouterProviderAdapter implements AiProviderAdapter {
         endpoint: OpenRouterProviderAdapter.ENDPOINT,
         apiKey,
         model,
+        language: req.language,
         systemInstruction: buildOpenAiCompatibleJsonInstruction(
           systemInstruction,
           castNames,
@@ -1224,6 +1260,13 @@ export class OpenRouterProviderAdapter implements AiProviderAdapter {
         message: 'OpenRouter returned a policy refusal instead of in-character story.',
       });
     }
+    if (isLowQualityStoryOutput(payload.beats, req.body)) {
+      throw new ProviderExecutionError({
+        providerId: this.id,
+        category: 'invalid_response',
+        message: 'OpenRouter returned incoherent or repetitive story text.',
+      });
+    }
     return {
       ...payload,
       responseSource: 'ai',
@@ -1250,6 +1293,7 @@ export class OpenRouterProviderAdapter implements AiProviderAdapter {
         endpoint: OpenRouterProviderAdapter.ENDPOINT,
         apiKey,
         model,
+        language: req.language,
         systemInstruction,
         userPrompt: prompt,
         maxTokens: 240,
@@ -1308,6 +1352,7 @@ export class MistralProviderAdapter implements AiProviderAdapter {
         endpoint: MistralProviderAdapter.ENDPOINT,
         apiKey,
         model,
+        language: req.language,
         systemInstruction: buildOpenAiCompatibleJsonInstruction(
           systemInstruction,
           castNames,
@@ -1338,6 +1383,13 @@ export class MistralProviderAdapter implements AiProviderAdapter {
         message: 'Mistral AI returned a policy refusal instead of in-character story.',
       });
     }
+    if (isLowQualityStoryOutput(payload.beats, req.body)) {
+      throw new ProviderExecutionError({
+        providerId: this.id,
+        category: 'invalid_response',
+        message: 'Mistral AI returned incoherent or repetitive story text.',
+      });
+    }
     return {
       ...payload,
       responseSource: 'ai',
@@ -1364,6 +1416,7 @@ export class MistralProviderAdapter implements AiProviderAdapter {
         endpoint: MistralProviderAdapter.ENDPOINT,
         apiKey,
         model,
+        language: req.language,
         systemInstruction,
         userPrompt: prompt,
         maxTokens: 240,
@@ -1385,8 +1438,8 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
   readonly defaultModel = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
   readonly supportedModels = [
     '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-    '@cf/meta/llama-3.1-8b-instruct-fp8',
-    '@cf/meta/llama-3.2-3b-instruct',
+    '@cf/google/gemma-3-12b-it',
+    '@cf/meta/llama-4-scout-17b-16e-instruct',
   ] as const;
 
   private static readonly DISCOVERY_TTL_MS = 15 * 60_000;
@@ -1459,9 +1512,9 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
 
       const preferredOrder = [
         '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-        '@cf/meta/llama-3.1-8b-instruct-fp8',
-        '@cf/meta/llama-3.2-3b-instruct',
         '@cf/google/gemma-3-12b-it',
+        '@cf/meta/llama-4-scout-17b-16e-instruct',
+        '@cf/meta/llama-3.1-8b-instruct-fp8',
         '@cf/meta/llama-3.1-8b-instruct-fast',
         '@cf/meta/llama-3.1-8b-instruct',
       ];
@@ -1538,6 +1591,7 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
 
   private async invokeWorkersAi(params: {
     model: string;
+    language?: LanguageCode;
     systemInstruction: string;
     userPrompt: string;
     maxTokens: number;
@@ -1549,6 +1603,7 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
         params.abortSignal,
         params.timeoutMs
       );
+      const resolvedTemperature = params.language && params.language !== 'english' ? 0.56 : 0.65;
 
       const runForModel = async (modelId: string) => {
         const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(creds.accountId)}/ai/run/${modelId}`;
@@ -1564,7 +1619,7 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
               { role: 'user', content: params.userPrompt },
             ],
             max_tokens: Math.min(Math.max(params.maxTokens, 450), 850),
-            temperature: 0.78,
+            temperature: resolvedTemperature,
           }),
           signal: controller.signal,
         });
@@ -1641,6 +1696,7 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
 
     const { content, modelUsed } = await this.invokeWorkersAi({
       model,
+      language: req.language,
       systemInstruction: buildOpenAiCompatibleJsonInstruction(systemInstruction, castNames, isYoursCompanion),
       userPrompt: prompt,
       maxTokens: req.maxOutputTokens,
@@ -1666,6 +1722,13 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
         message: 'Cloudflare Workers AI returned a policy refusal instead of in-character story.',
       });
     }
+    if (isLowQualityStoryOutput(payload.beats, req.body)) {
+      throw new ProviderExecutionError({
+        providerId: this.id,
+        category: 'invalid_response',
+        message: 'Cloudflare Workers AI returned incoherent or repetitive story text.',
+      });
+    }
     return {
       ...payload,
       responseSource: 'ai',
@@ -1688,6 +1751,7 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
     const { systemInstruction, prompt } = buildSuggestionsPromptParts(req.body);
     const { content } = await this.invokeWorkersAi({
       model,
+      language: req.language,
       systemInstruction,
       userPrompt: prompt,
       maxTokens: 240,

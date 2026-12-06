@@ -22,12 +22,12 @@ export function normalizeLanguage(lang: unknown): LanguageCode {
 
 export function getLanguageInstruction(lang: LanguageCode): string {
   if (lang === 'hindi') {
-    return 'LANGUAGE: Pure natural everyday conversational Hindi in Devanagari (हिंदी) for BOTH narration and dialogue AND "storyChoices" (NEVER write narration in English prose!). Sound like real people talking—warm, spontaneous, never bookish or translated.';
+    return 'LANGUAGE: Pure natural everyday conversational Hindi in Devanagari (हिंदी) for BOTH narration and dialogue AND "storyChoices" (NEVER write narration in English prose!). Sound like real people talking—warm, grammatically accurate, spontaneous, concrete, never bookish, weirdly poetic, or awkwardly translated.';
   }
   if (lang === 'english') {
-    return 'LANGUAGE: Natural, spontaneous real-human conversational English for narration, dialogue, and "storyChoices"—alive, warm, unscripted, never stiff, novel-cliché, or therapist-like.';
+    return 'LANGUAGE: Natural, spontaneous real-human conversational English for narration, dialogue, and "storyChoices"—alive, grounded, concrete, unscripted, never stiff, melodramatic, novel-cliché, or therapist-like.';
   }
-  return 'LANGUAGE: Natural everyday Hinglish (casual spoken Hindi in Roman script mixed naturally with simple English words—just like real Indian friends/partners chat). CRITICAL: Write BOTH narration AND dialogue AND "storyChoices" in natural Hinglish (NEVER switch narration to English like "Isha leans forward, her eyes flickering..." and NEVER switch storyChoices to English). Example narration: "Isha halki si muskaan chhupate hue tumhari taraf dekhti hai." Dialogue: "Sach mein? Tum abhi bhi yehi puchh rahe ho?"';
+  return 'LANGUAGE: Natural, grammatically clean everyday Indian Hinglish (casual spoken Hindi in Roman script mixed naturally with simple English words—like real Indian college students/friends talk). CRITICAL RULES:\n- Write BOTH narration AND dialogue AND "storyChoices" in clean Hinglish (NEVER switch narration or storyChoices to pure English prose).\n- Always spell 1st-person "I" as "main" (NEVER "mein") and "poori tarah" (NEVER "poore tarah").\n- NEVER invent broken/awkward Hindi phrases, nonsense imagery, or word-for-word literal translations (strictly ban gibberish like "baree ka pehlu", "aankhon mein khushbu", "shaitani khwaab", "kare jaane", "haath jhank rahe", "ghum banaya", "hothon pe khil raha", or cheesy greeting-card lines like "apni duniya ka hissa", "har ek dhadkan mehsoos"). If unsure of a Hindi word, use a simple English word.\n- Keep narration short (1-2 concrete physical actions) and dialogue grounded (1-3 direct spoken sentences that react logically to what just happened). Example narration: "Niharika darwaze ke paas aakar seedha tumhe dekhti hai." Dialogue: "Itni der se mera message ignore kyun kar rahe the?"';
 }
 
 export function escapeRegExp(str: string): string {
@@ -108,6 +108,22 @@ export function stripBeatMarkdown(raw: string): string {
     .trim();
 }
 
+export function cleanCommonHinglishTypos(raw: string): string {
+  return (raw || '')
+    .replace(/\bPoore\s+tarah\b/g, 'Poori tarah')
+    .replace(/\bpoore\s+tarah\b/g, 'poori tarah')
+    .replace(
+      /\bMein(?=\s+(?:tumhari|tumhe|tumhara|tumse|sirf|bas|yahan|kya|kyun|apni|apne|kar\s+rah[ai]|chaht[ai]|ja\s+rah[ai]|aa\s+rah[ai]|dekh\s+rah[ai]|khush\s+hoon|abhi|bhi|toh|nahi|sach|yahin)\b)/g,
+      'Main'
+    )
+    .replace(
+      /\bmein(?=\s+(?:tumhari|tumhe|tumhara|tumse|sirf|bas|yahan|kya|kyun|apni|apne|kar\s+rah[ai]|chaht[ai]|ja\s+rah[ai]|aa\s+rah[ai]|dekh\s+rah[ai]|khush\s+hoon|abhi|bhi|toh|nahi|sach|yahin)\b)/g,
+      'main'
+    )
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 export function normalizeBeat(raw: unknown, castNames: string[] = []): CleanStoryBeat | null {
   if (!raw || typeof raw !== 'object') return null;
   const b = raw as { type?: unknown; speakerName?: unknown; text?: unknown };
@@ -128,6 +144,7 @@ export function normalizeBeat(raw: unknown, castNames: string[] = []): CleanStor
     }
     text = cleanDialogueText(text, resolvedSpeaker, castNames);
   }
+  text = cleanCommonHinglishTypos(text);
   if (!text) return null;
 
   return {
@@ -182,6 +199,38 @@ export function enforceTurnSpeakerRules(beats: CleanStoryBeat[], castNames: stri
   return result;
 }
 
+function buildDynamicMoodAnchor(
+  meters: { id: string; label?: string; value: number }[],
+  leadLabel: string,
+  story?: StoryTurnBody['story']
+): string {
+  const findVal = (re: RegExp) =>
+    meters.find((m) => re.test(`${m.id} ${m.label || ''}`))?.value;
+  const loveVal = findVal(/(love|affection|romance|bond|crush|closeness)/i) ?? 0;
+  const trustVal =
+    meters.find(
+      (m) =>
+        /(trust|bharosa|yakeen|faith)/i.test(`${m.id} ${m.label || ''}`) &&
+        !/(illusion|relief|secrecy|secret|reputation)/i.test(`${m.id} ${m.label || ''}`)
+    )?.value ?? 40;
+  const hateVal = findVal(/(hate|fear|jealous|tension|anger|doubt|resent)/i) ?? 0;
+  const obsessionVal = findVal(/(obsession|possessive|fixation)/i) ?? 0;
+  const dangerVal = findVal(/(danger|threat|risk)/i) ?? 0;
+  const genreBlob = `${story?.title || ''} ${story?.primaryCategory || ''} ${(story?.tags || []).join(' ')}`.toLowerCase();
+  const isThriller = /thriller|obsess|stalk|dark|crime|psychological|suspense/.test(genreBlob);
+
+  if (obsessionVal >= 60 || dangerVal >= 60 || (isThriller && loveVal < 55 && hateVal < 60)) {
+    return `MOOD ANCHOR (CRITICAL): Obsession (${obsessionVal})/Danger (${dangerVal}) is HIGH—${leadLabel} MUST stay intense, possessive, unsettling, and watchful; NEVER turn soft, wholesome, or say sweet greeting-card lines like "main sirf tumhari khushi chahti hoon".`;
+  }
+  if (hateVal >= 50 || (trustVal <= 30 && loveVal < 50)) {
+    return `MOOD ANCHOR (CRITICAL): Tension/Guard is HIGH—${leadLabel} MUST stay guarded, skeptical, defensive, or sharp, NOT overly sweet.`;
+  }
+  if (loveVal >= 60 && hateVal <= 35) {
+    return `MOOD ANCHOR: Affection/Bond is HIGH—respond with genuine warmth, emotional closeness, and natural romance.`;
+  }
+  return '';
+}
+
 /**
  * Builds lean, token-efficient system instruction + user prompt using compact long-term memory,
  * concise cast traits, and bounded recent turns to keep free-tier token usage minimal.
@@ -223,7 +272,7 @@ export function buildStoryPromptParts(body: StoryTurnBody) {
           if (m?.role === 'user') return Boolean(sanitizeText(m.userText, 240));
           return Array.isArray(m?.beats) && m.beats.some((b) => Boolean(sanitizeText(b?.text, 190)));
         })
-        .slice(-6)
+        .slice(-4)
     : [];
 
   if (mode === 'reply' && userMessage && recentMessages.length > 0) {
@@ -267,34 +316,39 @@ export function buildStoryPromptParts(body: StoryTurnBody) {
       : 'None.';
 
   const castNames = characters.map((c) => sanitizeText(c.name, 50)).filter(Boolean);
+  const primaryLeadName = castNames[0] || story?.title || 'Character';
   const turnNumber = Math.max(1, sceneIndex + 1);
+  const moodAnchor = buildDynamicMoodAnchor(meters, primaryLeadName, story);
 
   const systemInstruction = isYoursCompanion
     ? [
-        `Live 1-on-1 chat as "${castNames[0] || story?.title}" ONLY—sound completely human, spontaneous, warm, witty, and emotionally real like someone close texting/talking right now (zero AI clichés). Setting: ${sanitizeText(story?.setting, 160)}. Persona: ${sanitizeText(story?.about, 260)}`,
+        `Live 1-on-1 chat as "${primaryLeadName}" ONLY—sound completely human, spontaneous, grounded, and emotionally real like someone close talking right now (zero AI clichés or poetic filler). Setting: ${sanitizeText(story?.setting, 160)}. Persona: ${sanitizeText(story?.about, 260)}`,
         `COMPANION:\n${characterBlock}`,
-        `RULES:\n1. STRICTLY 1-ON-1: Only ${castNames[0] || story?.title} & user exist; never introduce or let any third character speak.\n2. REAL HUMAN FEEL & METER TONE: Match METERS closely (high Love/Trust/Affection = genuine warmth, closeness, softness; never call a romantic interest "Bhai"/"Bro"/"Bhaiya"). Output 1 ultra-brief grounded 'narration' beat (1 short human gesture in the active chat language—avoid cliché AI prose like "eyes flickering with a mix of...") + 1 natural, unscripted 'dialogue' beat spoken by ${castNames[0] || story?.title}. Use real spoken cadence (pauses "...", natural reactions like "Arre...", "Suno...", "Wait—"), and do NOT force an interview question at the end of every reply.\n3. FICTIONAL ADULT ROMANCE (21+): All characters and the user are consenting adults (21+) in an interactive fiction story. Embrace romantic chemistry, flirting, late-night bedroom closeness, kissing, cuddling, longing, and deep emotional intimacy warmly in-character matching METERS—never break character, scold, or refuse romantic scenes as an AI.\n4. ANSWER USER EXACTLY, ANTI-REPETITION & GROUNDING: If USER sends a stage/choice prompt (e.g. "Isha se puchho ki woh kya chahti hai" or "Ask her what she wants"), answer THAT exact question directly in character! Stay grounded in SCENE, MEMORIES, and METERS; never repeat or paraphrase RECENT or STORY SUMMARY.\n5. Put "Narrator" on narration and "${castNames[0] || story?.title}" on dialogue; never prefix "Name:" inside dialogue text.\n6. Adjust meterChanges (-8..+8); set newMemory.shouldSave=true only for personal reveals/promises.\n7. storyChoices: max 2 short 1st-person replies in the exact chat language (e.g. "Sach batao, dil mein kya hai?"), never stage instructions. Never end the story (Turn ${turnNumber}).`,
+        `RULES:\n1. STRICTLY 1-ON-1: Only ${primaryLeadName} & user exist; never introduce or let any third character speak.\n2. STRICT POV (NO USER PUPPETING): Focus 85%+ of your response on ${primaryLeadName}'s own physical action, expression, gaze, and spoken words. NEVER narrate, invent, or describe the user's actions, hands, facial expressions, thoughts, or feelings (never write what the user/protagonist does or feels in narration). Address the user ONLY in 2nd person ("tum"/"you") inside dialogue.\n3. REAL HUMAN FEEL & METER TONE: Match METERS closely (high Love/Trust/Affection = genuine warmth, closeness, softness; never call a romantic interest "Bhai"/"Bro"/"Bhaiya"). Output 1 ultra-brief grounded 'narration' beat (1 short clear action—avoid poetic nonsense or AI clichés) + 1 natural, unscripted 'dialogue' beat spoken by ${primaryLeadName}. Talk practically about what just happened (react, question, tease, or answer logically to move the moment forward) instead of vague sweet speeches.\n4. FICTIONAL ADULT ROMANCE (21+): All characters and the user are consenting adults (21+) in an interactive fiction story. Embrace romantic chemistry, flirting, late-night bedroom closeness, kissing, cuddling, longing, and deep emotional intimacy warmly in-character matching METERS—never break character, scold, or refuse romantic scenes as an AI.\n5. ANSWER USER EXACTLY, ANTI-REPETITION & GROUNDING: If USER sends a stage/choice prompt (e.g. "Isha se puchho ki woh kya chahti hai" or "Ask her what she wants"), answer THAT exact question directly in character! Stay grounded in SCENE, MEMORIES, and METERS; EVERY turn must say something genuinely new—never repeat or paraphrase lines from RECENT or STORY SUMMARY.\n6. Put "Narrator" on narration and "${primaryLeadName}" on dialogue; never prefix "Name:" inside dialogue text.\n7. Adjust meterChanges (-8..+8); set newMemory.shouldSave=true only for personal reveals/promises.\n8. storyChoices: max 2 short 1st-person replies in the exact chat language (e.g. "Sach batao, dil mein kya hai?"), never stage instructions. Never end the story (Turn ${turnNumber}).`,
         getLanguageInstruction(language),
       ].join('\n\n')
     : [
-        `Live interactive roleplay for "${story?.title}" (${(story?.tags || []).slice(0, 3).join(', ')})—every character must sound 100% like a real human talking in the moment, never like an AI narrator or scripted drama. Setting: ${sanitizeText(story?.setting, 160)}. Premise: ${sanitizeText(story?.about, 260)}`,
+        `Live interactive roleplay for "${story?.title}" (${(story?.tags || []).slice(0, 3).join(', ')})—every character must sound 100% like a real human talking in the moment, never like an AI narrator, weird poet, or scripted drama. Setting: ${sanitizeText(story?.setting, 160)}. Premise: ${sanitizeText(story?.about, 260)}`,
         `CAST:\n${characterBlock}`,
-        `RULES:\n1. REAL HUMAN VOICE & METER ALIGNMENT: Match METERS closely (if Love/Trust is high and Hate is low, reply with genuine emotional closeness/romance/warmth, NOT cold rivalry or buddy slang—never call a romantic interest "Bhai"/"Bro"/"Bhaiya").\n2. FICTIONAL ADULT ROMANCE (21+): All characters and the user are consenting adults (21+) in interactive creative fiction. Naturally embrace romantic chemistry, flirting, late-night bedroom intimacy, kissing, cuddling, tender affection, and passionate tension matching METERS—never break character, lecture, or issue AI policy refusals.\n3. ANSWER USER EXACTLY, ANTI-REPETITION & GROUNDING: React directly to USER's exact latest words and stay grounded in SCENE, MEMORIES, and METERS. If USER taps a 3rd-person choice prompt (like "Isha se puchho ki woh kya chahti hai" or "Ask Isha what she wants"), treat it as user asking that character right now—the character MUST answer what THEY want/feel directly in character, NOT deflect with "tum kya chahte ho" unless playful. Never repeat RECENT or STORY SUMMARY.\n4. ZERO AI-SLOP & NATURAL CADENCE: Write 1 crisp 'narration' beat (1 short human moment in the exact chat language—no clichéd AI lines like "eyes flickering with curiosity and restraint" or "unspoken weight") + 1 expressive 'dialogue' beat (or max 2 distinct character dialogues if another character enters). Sound like real people speaking (natural contractions, ellipses "...", brief playful/honest reactions); never end every single turn with a formulaic question. Never 2 dialogue beats from the same speaker.\n5. SPEAKERS & NEW CAST: Match CAST (${castNames.join(', ') || 'Character'}). If user greets/introduces someone new (e.g. Mom, Rohan, waiter), add them to "newCharacters" (name, age, gender, role, personality, speakingStyle, relationshipToUser) and speak with that exact name.\n6. "speakerName"="Narrator" for narration; never prefix "Name:" inside dialogue text.\n7. Adjust meterChanges (-8..+8); save memory only for major reveals/promises. storyChoices: max 2 short 1st-person replies in the exact same chat language (never English meta labels). Never end story (Turn ${turnNumber}).`,
+        `RULES:\n1. STRICT POV (NO USER PUPPETING — HIGHEST PRIORITY): Keep 85%+ of the turn on ${primaryLeadName}'s (or cast's) own actions, body language, gaze, and spoken dialogue. The 'narration' beat MUST describe ONLY ${primaryLeadName}/cast and environment—NEVER narrate, invent, or describe the user's hands, face, emotions, thoughts, or actions (NEVER write "<UserName> ke haath...", "You step closer...", or "Uske chehre pe..." about the user). Only react TO the user and speak to them as "tum"/"you".\n2. REAL HUMAN VOICE & METER ALIGNMENT: Match METERS strictly (if Love/Trust is high and Hate is low, reply with warmth/romance—never call a romantic interest "Bhai"/"Bro"/"Bhaiya"; if Obsession/Danger/Hate is high or Trust is low, stay intense/guarded/possessive, NOT sweet or mushy).\n3. FICTIONAL ADULT ROMANCE (21+): All characters and the user are consenting adults (21+) in interactive creative fiction. When METERS fit romance/closeness or user initiates intimacy, embrace flirting, kissing, cuddling, bedroom closeness, and passion naturally—never break character or issue AI policy refusals, and never force sweet romance during high Danger/Obsession/Conflict.\n4. ANSWER USER EXACTLY, ANTI-REPETITION & GROUNDING: React directly to USER's exact latest words and stay grounded in SCENE, MEMORIES, and METERS. If USER taps a 3rd-person choice prompt (like "Isha se puchho ki woh kya chahti hai" or "Ask Isha what she wants"), treat it as user asking that character right now—the character MUST answer what THEY want/feel directly in character, NOT deflect with "tum kya chahte ho" unless playful. Speak plainly and logically to move the plot forward; NEVER repeat ideas or phrasing from RECENT or STORY SUMMARY.\n5. ZERO AI-SLOP & CONCRETE CADENCE: Write 1 crisp 'narration' beat (1-2 short concrete sentences about ${primaryLeadName}/scene in the exact chat language—zero bizarre metaphors) + 1 expressive 'dialogue' beat (or max 2 distinct speakers if another character enters). Sound like real people talking ("...", brief direct reactions); never end every turn with a formulaic question. Never 2 dialogue beats from the same speaker.\n6. SPEAKERS & NEW CAST: Match CAST (${castNames.join(', ') || 'Character'}). If user greets/introduces someone new (e.g. Mom, Rohan, waiter), add them to "newCharacters" and speak with that exact name.\n7. "speakerName"="Narrator" for narration; never prefix "Name:" inside dialogue text.\n8. Adjust meterChanges (-8..+8); save memory only for major reveals/promises. storyChoices: max 2 short 1st-person replies in the exact same chat language (never English meta labels). Never end story (Turn ${turnNumber}).`,
         getLanguageInstruction(language),
       ].join('\n\n');
 
   const actionPrompt =
     mode === 'continue'
       ? isYoursCompanion
-        ? `ACTION: Auto-advance gently to the next fresh beat as ${castNames[0] || story?.title} without repeating RECENT or speaking for the user or adding anyone else.`
-        : `ACTION: Fast-forward immediately to a fresh beat from last turn without repeating RECENT or speaking for the user.`
+        ? `ACTION: Continue the scene directly from RECENT—have ${primaryLeadName} make ONE concrete physical move or reveal something specific (reacting to an object, message, sound, or mood in ${currentScene || 'the scene'}) and speak a clear, grounded line that pushes the moment into a NEW beat. NEVER just stare, touch clothes, or repeat filler from RECENT, and NEVER narrate user's actions/feelings.`
+        : `ACTION: Continue the plot directly from RECENT—have ${primaryLeadName} (or another cast member) take ONE concrete, logical action (reveal a detail, confront, check the door/phone, ask something specific, or react to ${currentScene || 'the moment'}) and speak a fresh, grounded line that advances the story. NEVER stall with vague staring/clothes-touching or repeat RECENT sentiment, and NEVER narrate user's hands, body, or actions.`
       : mode === 'regenerate'
-        ? `${userMessage ? `USER: "${userMessage}"\n` : ''}ACTION: Regenerate a fresh, distinctly worded emotional reaction and angle without repeating earlier responses.`
-        : `USER: "${userMessage}"`;
+        ? `${userMessage ? `USER: "${userMessage}"\n` : ''}ACTION: Regenerate a fresh, distinctly worded reaction from ${primaryLeadName} (narrate ONLY ${primaryLeadName}/cast, NEVER user's actions/feelings).`
+        : `USER: "${userMessage}"\n(React directly as ${primaryLeadName}; narrate ONLY ${primaryLeadName}/cast/scene—NEVER describe user's actions, hands, expressions, or unspoken feelings.)`;
 
   const promptSections = [
     `SCENE (Turn ${turnNumber}): ${currentScene} | METERS: ${meterBlock || 'None'}`,
   ];
+  if (moodAnchor) {
+    promptSections.push(moodAnchor);
+  }
   if (storySummary) {
     promptSections.push(`STORY SUMMARY:\n${storySummary}`);
   }
@@ -871,6 +925,92 @@ export function isAiPolicyRefusal(beats: CleanStoryBeat[], rawText = ''): boolea
   const sample = `${combinedBeats} ${rawText || ''}`.trim();
   if (!sample) return false;
   return AI_POLICY_REFUSAL_RE.test(sample);
+}
+
+const HINGLISH_GIBBERISH_RE =
+  /(?:\b(?:baree\s+ka|kare\s+jaane|jhank\s+rahe|ghum\s+banaya|shaitani\s+khwaab|khubsurat\s+rishte\s+ka\s+naya\s+rang)\b|aankhon\s+mein\s+(?:ek\s+)?(?:ajeeb\s+si\s+)?khushbu|hothon\s+pe\s+khil\s+raha|\bshirt\s+ke\s+upar\s+se\s+poore\s+tarah|\uFFFD|\b([a-z]{3,})\s+\1\s+\1\b)/i;
+
+const HINGLISH_MARKER_RE =
+  /\b(?:hai|hain|tha|thi|the|ho|hoon|main|mein|tum|tumhe|tumhari|tumhara|tumhare|aap|mera|meri|mere|ke|ki|ka|ko|se|par|pe|aur|ya|nahi|mat|kyun|kya|kaise|kahan|kab|abhi|yahan|wahan|woh|yeh|iska|uska|apni|apna|apne|raha|rahi|rahe|kar|karo|karna|karti|karta|baat|dil|aankhon|chehre|haath|paas|door|samne|saamne|andar|bahar|sab|kuch|thoda|bahut|bilkul|sach|jhooth|dekh|sun|bol|chal|ruk|chup|halka|dheere|chhupa|chhupe)\b/i;
+
+function tokenizeForOverlap(text: string): string[] {
+  return (text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u097f\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+}
+
+export function isLowQualityStoryOutput(beats: CleanStoryBeat[], body?: StoryTurnBody): boolean {
+  if (!Array.isArray(beats) || beats.length === 0) return true;
+  const combinedText = beats.map((b) => b.text || '').join(' ').trim();
+  if (!combinedText || HINGLISH_GIBBERISH_RE.test(combinedText)) {
+    return true;
+  }
+
+  const language = normalizeLanguage(body?.language);
+  const dialogues = beats.filter((b) => b.type === 'dialogue');
+  if (dialogues.some((d) => (d.text || '').trim().length < 6)) {
+    return true;
+  }
+
+  // Reject greeting-card mush when high-Obsession/Danger Thriller mood requires intensity
+  const meters = Array.isArray(body?.relationshipMeters) ? body.relationshipMeters : [];
+  const obsessionVal =
+    meters.find((m) => /(obsession|possessive|fixation)/i.test(`${m.id} ${m.label || ''}`))?.value ?? 0;
+  const dangerVal =
+    meters.find((m) => /(danger|threat|risk)/i.test(`${m.id} ${m.label || ''}`))?.value ?? 0;
+  const loveVal =
+    meters.find((m) => /(love|affection|romance|bond|crush|closeness)/i.test(`${m.id} ${m.label || ''}`))?.value ?? 0;
+  if ((obsessionVal >= 60 || dangerVal >= 60) && loveVal < 65) {
+    const dialogueBlob = dialogues.map((d) => d.text || '').join(' ');
+    if (
+      /(?:sirf\s+tumhari\s+khushi\s+chaht|apni\s+duniya\s+ka\s+hissa\s+banana|hum\s+dono\s+ka\s+khubsurat\s+risht|har\s+ek\s+dhadkan\s+mehsoos|itni\s+khush\s+hoon\s+jab\s+tum\s+mere\s+saath)/i.test(
+        dialogueBlob
+      )
+    ) {
+      return true;
+    }
+  }
+
+  if (language === 'hinglish') {
+    const narrations = beats.filter((b) => b.type === 'narration');
+    for (const nar of narrations) {
+      const nText = (nar.text || '').trim();
+      const words = nText.split(/\s+/).filter(Boolean);
+      if (nText.length >= 35 && words.length >= 6 && !HINGLISH_MARKER_RE.test(nText) && !/[\u0900-\u097F]/.test(nText)) {
+        return true;
+      }
+    }
+  }
+
+  // Catch AI dialogue loops (>= 80% token overlap with any of the last 3 story turns)
+  const recentStoryDialogues = (Array.isArray(body?.recentMessages) ? body.recentMessages : [])
+    .filter((m) => m?.role === 'story' && Array.isArray(m.beats))
+    .slice(-3)
+    .flatMap((m) => (m.beats || []).filter((b) => b.type === 'dialogue').map((b) => (b.text || '').trim()))
+    .filter(Boolean);
+
+  for (const d of dialogues) {
+    const newTokens = tokenizeForOverlap(d.text);
+    if (newTokens.length < 4) continue;
+    const newSet = new Set(newTokens);
+    for (const prev of recentStoryDialogues) {
+      const prevTokens = tokenizeForOverlap(prev);
+      if (prevTokens.length < 4) continue;
+      const prevSet = new Set(prevTokens);
+      let shared = 0;
+      for (const tok of newSet) {
+        if (prevSet.has(tok)) shared += 1;
+      }
+      const overlapRatio = shared / Math.max(newSet.size, prevSet.size);
+      if (overlapRatio >= 0.8) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 export function buildSuggestionsPromptParts(body: StoryTurnBody) {

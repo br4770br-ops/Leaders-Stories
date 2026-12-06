@@ -8,7 +8,9 @@ import {
 import {
   buildStoryPromptParts,
   buildSuggestionsPromptParts,
+  cleanCommonHinglishTypos,
   isAiPolicyRefusal,
+  isLowQualityStoryOutput,
   normalizeStoryTurnPayload,
 } from '../server/ai/promptBuilder.ts';
 import { classifyProviderError, createDefaultProviderAdapters } from '../server/ai/providers.ts';
@@ -2071,5 +2073,239 @@ test("30. My New College's Professor regression: marriage rejection, Father leak
   assert.ok(/^[A-Z]/.test(nNarration), `Neutral kamre narration should be capitalized: ${nNarration}`);
   assert.ok(!/Father/i.test(nNarration), `Father should not appear in narration: ${nNarration}`);
   assert.ok(!/(tension thodi kam lagne lagi|hum ek doosre ko sach mein samajhne lage)/i.test(nDialogue), `False warmTrust with Secret Love=24: ${nDialogue}`);
+});
+
+test('31. promptBuilder enforces strict character-only POV (no user puppeting), clean Hinglish, and high-Obsession/Danger mood anchor', () => {
+  const obsessedPrompt = buildStoryPromptParts({
+    story: {
+      id: 'shes-obsessed-with-me',
+      title: "She's Obsessed With Me",
+      tagline: 'She never lets go.',
+      about: 'Niharika is dangerously fixated on you.',
+      setting: 'Archive Stack 4',
+      primaryCategory: 'Thriller',
+      tags: ['obsession', 'thriller'],
+      isYoursCompanion: false,
+      characters: [
+        {
+          name: 'Niharika Sen',
+          age: '21',
+          gender: 'Female',
+          role: 'Obsessed Honours Classmate',
+          personality: 'Intense, possessive',
+          speakingStyle: 'Direct Hinglish',
+          relationshipToUser: 'Stalker classmate',
+        },
+      ],
+    },
+    language: 'hinglish',
+    currentScene: 'Archive Stack 4',
+    sceneIndex: 11,
+    userMessage: 'Mujhse door raho',
+    relationshipMeters: [
+      { id: 'obsession', label: 'Obsession', emoji: '🩸', value: 90, min: 0, max: 100 },
+      { id: 'trust', label: 'Illusion of Trust', emoji: '🗝️', value: 32, min: 0, max: 100 },
+      { id: 'danger', label: 'Danger', emoji: '⚠️', value: 77, min: 0, max: 100 },
+    ],
+  });
+
+  assert.match(obsessedPrompt.systemInstruction, /NO USER PUPPETING/i);
+  assert.match(obsessedPrompt.systemInstruction, /NEVER invent broken\/awkward Hindi phrases/i);
+  assert.match(obsessedPrompt.prompt, /MOOD ANCHOR \(CRITICAL\): Obsession \(90\)\/Danger \(77\) is HIGH/i);
+  assert.match(obsessedPrompt.prompt, /NEVER describe user's actions, hands, expressions, or unspoken feelings/i);
+});
+
+test('32. Output quality filter rejects Hinglish gibberish & repetitive dialogues while typo cleanup preserves valid phrasing', () => {
+  const sampleBody = makeSampleBody({
+    language: 'hinglish',
+    recentMessages: [
+      { role: 'user', userText: 'Turn 1' },
+      {
+        role: 'story',
+        beats: [
+          { type: 'narration', text: 'Niharika darwaze ke paas rukti hai.' },
+          {
+            type: 'dialogue',
+            speakerName: 'Niharika Sen',
+            text: 'Main tumhari har dhadkan mehsoos kar rahi hoon aur bas tumhe apni duniya ka hissa banana chahti hoon.',
+          },
+        ],
+      },
+      { role: 'user', userText: 'Turn 2' },
+      {
+        role: 'story',
+        beats: [
+          { type: 'narration', text: 'Woh ek kadam aur aage badhti hai.' },
+          { type: 'dialogue', speakerName: 'Niharika Sen', text: 'Tum itni asaani se yahan se nahi ja sakte.' },
+        ],
+      },
+      { role: 'user', userText: 'Turn 3' },
+      {
+        role: 'story',
+        beats: [
+          { type: 'narration', text: 'Uske haath mein chaabi chamakti hai.' },
+          { type: 'dialogue', speakerName: 'Niharika Sen', text: 'Mainne bahar ka darwaza lock kar diya hai.' },
+        ],
+      },
+    ],
+  });
+
+  // 1) Screenshot 22 gibberish must be flagged as low quality so orchestrator fails over
+  assert.equal(
+    isLowQualityStoryOutput(
+      [
+        {
+          type: 'narration',
+          text: 'Niharika ke haath uske shirt ke upar se poore tarah se utar gaye, aur uske baree ka pehlu khula hua tha. Uski aankhon mein ek ajeeb si khushbu thi, jaise koi shaitani khwaab uske hothon pe khil raha ho.',
+        },
+        {
+          type: 'dialogue',
+          speakerName: 'Niharika Sen',
+          text: 'Tumne dekha, main kitni khush hoon jab tum mere saath ho.',
+        },
+      ],
+      sampleBody
+    ),
+    true
+  );
+
+  // 2) Repetitive dialogue (>= 80% token overlap with recent turn) must be rejected
+  assert.equal(
+    isLowQualityStoryOutput(
+      [
+        { type: 'narration', text: 'Niharika chupchap tumhari taraf dekhti hai.' },
+        {
+          type: 'dialogue',
+          speakerName: 'Niharika Sen',
+          text: 'Main tumhari har ek dhadkan mehsoos kar rahi hoon, aur main bas tumhe apni duniya ka hissa banana chahti hoon.',
+        },
+      ],
+      sampleBody
+    ),
+    true
+  );
+
+  // 3) Clean, logical Hinglish response passes cleanly
+  assert.equal(
+    isLowQualityStoryOutput(
+      [
+        { type: 'narration', text: 'Niharika darwaze ke paas khadi hokar seedha tumhari aankhon mein dekhti hai.' },
+        {
+          type: 'dialogue',
+          speakerName: 'Niharika Sen',
+          text: 'Mujhe laga tha tum bhaag jaoge—chalo ab sach batao, aaj subah kahan the?',
+        },
+      ],
+      sampleBody
+    ),
+    false
+  );
+
+  // 4) Typo normalization fixes "mein chahti/tumhari" & "poore tarah" without touching "Sach mein?"
+  assert.equal(
+    cleanCommonHinglishTypos('Mein tumhari baat poore tarah samajh gayi, sach mein!'),
+    'Main tumhari baat poori tarah samajh gayi, sach mein!'
+  );
+
+  // 5) Prompt builder keeps RECENT compact (max 4 entries) so old weird lines don't loop
+  const parts = buildStoryPromptParts(sampleBody);
+  assert.ok(!parts.prompt.includes('USER: Turn 1'));
+  assert.ok(parts.prompt.includes('Mainne bahar ka darwaza lock kar diya hai.'));
+  assert.match(parts.systemInstruction, /NEVER invent broken\/awkward Hindi phrases/i);
+});
+
+test('33. Continue (>>) mode advances Thriller/Obsession and Romance scenes concretely without generic loops or mush', () => {
+  const obsessedMeters = [
+    { id: 'obsession', label: 'Obsession', emoji: '🩸', value: 92, min: 0, max: 100 },
+    { id: 'trust', label: 'Illusion of Trust', emoji: '🗝️', value: 32, min: 0, max: 100 },
+    { id: 'danger', label: 'Danger', emoji: '⚠️', value: 83, min: 0, max: 100 },
+  ];
+  const continueBody = makeSampleBody({
+    mode: 'continue',
+    userMessage: '',
+    currentScene: 'Archive Stack 4',
+    sceneIndex: 22,
+    relationshipMeters: obsessedMeters,
+    story: {
+      id: 'shes-obsessed-with-me',
+      title: "She's Obsessed With Me",
+      tagline: 'She never lets go.',
+      about: 'Niharika tracks your every move.',
+      setting: 'Archive Stack 4',
+      primaryCategory: 'Thriller',
+      tags: ['obsessive', 'thriller'],
+      isYoursCompanion: false,
+      characters: [
+        {
+          name: 'Niharika Sen',
+          age: '21',
+          gender: 'Female',
+          role: 'Obsessed Honours Classmate',
+          personality: 'Intense, possessive',
+          speakingStyle: 'Direct Hinglish',
+          relationshipToUser: 'Obsessed classmate',
+        },
+      ],
+    },
+  });
+
+  // 1) Prompt builder continue instruction gives concrete plot progression guidance
+  const parts = buildStoryPromptParts(continueBody);
+  assert.match(parts.prompt, /Continue the plot directly from RECENT/i);
+  assert.match(parts.prompt, /NEVER stall with vague staring/i);
+
+  // 2) Quality guard catches high-Obsession/Danger greeting-card mush
+  assert.equal(
+    isLowQualityStoryOutput(
+      [
+        { type: 'narration', text: 'Niharika paas aakar seedha dekhti hai.' },
+        {
+          type: 'dialogue',
+          speakerName: 'Niharika Sen',
+          text: 'Main sirf tumhari khushi chahti hoon aur bas tumhe apni duniya ka hissa banana chahti hoon.',
+        },
+      ],
+      continueBody
+    ),
+    true
+  );
+
+  // 3) Fallback Continue (>>) on high-Obsession Thriller stays sharp and never uses generic "der kis baat ki"
+  const thrillerCont = generateFallbackStoryTurn({
+    story: continueBody.story!,
+    language: 'hinglish',
+    currentScene: 'Archive Stack 4',
+    sceneIndex: 22,
+    mode: 'continue',
+    meters: obsessedMeters,
+  });
+  const tNar = thrillerCont.beats.find((b) => b.type === 'narration')?.text || '';
+  const tDial = thrillerCont.beats.find((b) => b.type === 'dialogue')?.text || '';
+  assert.ok(!/der kis baat ki|kahan chalna hai/i.test(tDial), `Generic continue dialogue leaked: ${tDial}`);
+  assert.match(`${tNar} ${tDial}`.toLowerCase(), /(darwaze|phone|chhupa|pata|door|teesra|jhooth)/);
+
+  // 4) Male Lead Thriller Continue never leaks feminine verbs
+  const maleCont = generateFallbackStoryTurn({
+    story: {
+      ...continueBody.story!,
+      characters: [
+        {
+          name: 'Veer Singh',
+          gender: 'Male',
+          role: 'Obsessed Rival',
+          personality: 'Intense',
+          speakingStyle: 'Direct',
+          relationshipToUser: 'Rival',
+        },
+      ],
+    },
+    language: 'hinglish',
+    currentScene: 'Archive Stack 4',
+    sceneIndex: 24,
+    mode: 'continue',
+    meters: obsessedMeters,
+  });
+  const mText = maleCont.beats.map((b) => b.text).join(' ');
+  assert.ok(!/\b(leti hai|baithi hai|dekhti hai|rukti hai|badhti hai)\b/i.test(mText), `Feminine verb on male continue: ${mText}`);
 });
 

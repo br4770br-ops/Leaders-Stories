@@ -3167,6 +3167,103 @@ export function generateFallbackStoryTurn(params: {
     if (contextHit) {
       selected = contextHit;
     }
+  } else {
+    const pickContinue = (candidates: FallbackTemplate[]) => {
+      const fresh = candidates.filter((c) => {
+        const dNorm = normalizeForMatch(c.dialogue);
+        const nNorm = normalizeForMatch(c.narration);
+        return (!dNorm || !usedTexts.has(dNorm)) && (!nNorm || !usedTexts.has(nNorm));
+      });
+      if (fresh.length === 0) return undefined;
+      return fresh[seedIndex % fresh.length];
+    };
+    const continueVHi = isMaleLead
+      ? { steps: 'बढ़ता है', holds: 'रखता है', leans: 'झुकता है', says: 'चाहता', takes: 'लेता है', looks: 'देखता है', stands: 'खड़ा होता है' }
+      : { steps: 'बढ़ती है', holds: 'रखती है', leans: 'झुकती है', says: 'चाहती', takes: 'लेती है', looks: 'देखती है', stands: 'खड़ी होती है' };
+    const continuePHi = isMaleLead
+      ? { steps: 'badhta hai', keeps: 'rakhta hai', checks: 'dekhta hai', leans: 'jhukta hai', wants: 'chahta', stops: 'rukta hai', speaks: 'bolta hai', picks: 'uthata hai', holds: 'pakadta hai', takes: 'leta' }
+      : { steps: 'badhti hai', keeps: 'rakhti hai', checks: 'dekhti hai', leans: 'jhukti hai', wants: 'chahti', stops: 'rukti hai', speaks: 'bolti hai', picks: 'uthati hai', holds: 'pakadti hai', takes: 'leti' };
+    const continuePEn = isMaleLead ? { pos: 'his', subj: 'he' } : { pos: 'her', subj: 'she' };
+
+    if (hasHighObsession) {
+      const thrillerContinue: FallbackTemplate[] =
+        language === 'english'
+          ? [
+              {
+                narration: `Inside ${safeScene}, ${lead.name} shifts quietly toward the doorway, keeping ${continuePEn.pos} eyes locked on yours.`,
+                dialogue: `Don't look toward the exit. Nobody else is coming here right now—and you still haven't answered me.`,
+              },
+              {
+                narration: `${leadFirst} taps ${continuePEn.pos} phone screen against the table, the dim glow cutting across ${safeScene}.`,
+                dialogue: `You thought I wouldn't notice where you went earlier? Tell me the truth before I lose my patience.`,
+              },
+              {
+                narration: `Without blinking, ${lead.name} closes the last few steps of space across ${safeScene}.`,
+                dialogue: `Stop pretending everything is normal. Look at me and say clearly what you're hiding.`,
+              },
+            ]
+          : language === 'hindi'
+          ? [
+              {
+                narration: `${safeScene} के बीच ${lead.name} चुपचाप दरवाज़े की तरफ़ ${continueVHi.steps} और अपनी नज़रें तुम पर टिकाए ${continueVHi.holds}।`,
+                dialogue: `बाहर देखने की ज़रूरत नहीं है। यहाँ अभी कोई और नहीं आने वाला—पहले मेरी बात का जवाब दो।`,
+              },
+              {
+                narration: `${leadFirst} मेज़ पर फ़ोन हल्के से थपथपाकर सीधे तुम्हारी ओर ${continueVHi.looks}।`,
+                dialogue: `तुम्हें क्या लगा था कि मुझे पता नहीं चलेगा? सच बताओ, मुझसे क्या छुपा रहे हो?`,
+              },
+            ]
+          : [
+              {
+                narration: `${safeScene} ke andar ${lead.name} chupchaap darwaze ki taraf ${continuePHi.steps} aur door jaane ka rasta rok kar ${continuePHi.stops}.`,
+                dialogue: `Bahar ki taraf mat dekho. Abhi yahan koi teesra nahi aane wala—seedha batao kya chhupa rahe ho.`,
+              },
+              {
+                narration: `${leadFirst} apna phone table par rakh kar bina palke jhapkaye tumhe ${continuePHi.checks}.`,
+                dialogue: `Tumhe laga tha mujhe kuch pata nahi chalega? Jhooth mat bolo—subah se kis se baat kar rahe the?`,
+              },
+              {
+                narration: `Khamoshi ke beech ${lead.name} ek kadam aur paas aakar aawaz bilkul dheemi kar ${continuePHi.takes} hai.`,
+                dialogue: `Mujhse door jaane ki sochna bhi mat. Pehle meri baat suno aur clear jawab do.`,
+              },
+            ];
+      selected = pickContinue(thrillerContinue);
+    } else if (hasHighRomance) {
+      const romanceContinue: FallbackTemplate[] =
+        language === 'english'
+          ? [
+              {
+                narration: `In the quiet of ${safeScene}, ${lead.name} steps closer and reaches gently toward your hand.`,
+                dialogue: `Don't stay silent like that... tell me what's actually going on in your head right now.`,
+              },
+              {
+                narration: `${leadFirst} exhales softly, ${continuePEn.pos} gaze warming as the noise outside fades.`,
+                dialogue: `We finally have a minute alone—stop overthinking and just stay right here with me.`,
+              },
+            ]
+          : language === 'hindi'
+          ? [
+              {
+                narration: `${safeScene} की ख़ामोशी में ${lead.name} थोड़ा और पास आकर हल्की मुस्कान के साथ ${continueVHi.looks}।`,
+                dialogue: `ऐसे चुप क्यों हो? जब हम दोनों साथ हैं, तो दिल की बात साफ़ कह दो न।`,
+              },
+              {
+                narration: `${leadFirst} धीरे से तुम्हारी ओर ${continueVHi.leans} और अपनी बात धीमे स्वर में ${continueVHi.holds}।`,
+                dialogue: `इतना मत सोचो... बस थोड़ी देर और यहीं मेरे पास रुको।`,
+              },
+            ]
+          : [
+              {
+                narration: `${safeScene} ki khamoshi mein ${lead.name} thoda aur paas aakar narm nazar se tumhe ${continuePHi.checks}.`,
+                dialogue: `Aise chup kyun ho gaye? Jab ab hum akele hain, toh dil mein jo hai seedha keh do na.`,
+              },
+              {
+                narration: `${leadFirst} halki si muskaan ke saath apni baat aage badhate hue thoda paas ${continuePHi.steps}.`,
+                dialogue: `Itna mat socho... aaj kam se kam thodi der sukoon se mere paas raho.`,
+              },
+            ];
+      selected = pickContinue(romanceContinue);
+    }
   }
 
   if (language === 'hindi') {
