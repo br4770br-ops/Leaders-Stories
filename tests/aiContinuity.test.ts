@@ -1964,3 +1964,112 @@ test('29. Continuity handles English scene/memory cleanup, obsessive name check-
   });
   assert.match((waterTurn.beats.find((b) => b.type === 'dialogue')?.text || '').toLowerCase(), /paani/);
 });
+
+test("30. My New College's Professor regression: marriage rejection, Father leak, meter rewards, capitalization, and serious choices", () => {
+  const professorStory: NonNullable<StoryTurnBody['story']> = {
+    id: 'my-new-college-professor',
+    title: "My New College's Professor Is My Secret Wife",
+    tagline: 'A secret arranged marriage tested inside a strict university.',
+    about: 'Family debt forced a quiet marriage between you and young professor Zara.',
+    setting: 'Kamre / College Campus',
+    primaryCategory: 'Romance',
+    tags: ['arranged', 'secret marriage', 'professor'],
+    isYoursCompanion: false,
+    characters: [
+      {
+        name: 'Zara',
+        age: '23',
+        gender: 'Female',
+        role: 'College Professor & Secret Arranged Wife',
+        personality: 'Composed, conflicted, proud',
+        speakingStyle: 'Direct Hinglish',
+        relationshipToUser: 'Secret Wife',
+      },
+      {
+        name: 'Father',
+        age: '52',
+        gender: 'Male',
+        role: 'Your Worried Father',
+        personality: 'Anxious, indebted',
+        speakingStyle: 'Serious',
+        relationshipToUser: 'Father',
+      },
+    ],
+  };
+
+  const meters = [
+    { id: 'love', label: 'Secret Love', value: 24, min: 0, max: 100 },
+    { id: 'trust', label: 'Family Relief', value: 61, min: 0, max: 100 },
+    { id: 'secrecy', label: 'Campus Secrecy', value: 90, min: 0, max: 100 },
+  ];
+
+  // Turn 31: first "Saadi nahi karunga me tere se"
+  const turn31 = generateFallbackStoryTurn({
+    story: professorStory,
+    language: 'hinglish',
+    currentScene: 'kamre',
+    sceneIndex: 31,
+    userMessage: 'Saadi nahi karunga me tere se',
+    meters,
+    memories: [{ summary: 'Father urged you to accept Zara because of family debt.', importance: 8 }],
+    recentMessages: [
+      {
+        role: 'story',
+        beats: [
+          { type: 'dialogue', speakerName: 'Zara', text: 'Hum zyada der yahin khade nahi reh sakte. Chalte hue batao ki kya baat karni hai.' },
+        ],
+      },
+    ],
+  });
+
+  const t31Narration = turn31.beats.find((b) => b.type === 'narration')?.text || '';
+  const t31Dialogue = turn31.beats.find((b) => b.type === 'dialogue')?.text || '';
+  assert.equal(turn31.fallbackCategory, 'conflict');
+  assert.ok(/^[A-Z\u0900-\u097F]/.test(t31Narration), `Narration must not start lowercase: ${t31Narration}`);
+  assert.ok(!/Father se judi|Thodi door khade Father/i.test(t31Narration), `Father leaked in narration: ${t31Narration}`);
+  assert.ok(!/(tension thodi kam lagne lagi|bina kisi jhijhak ke bol sakte|adhoora mat chhodna)/i.test(t31Dialogue), `Warm reply leaked on rejection: ${t31Dialogue}`);
+  assert.match(t31Dialogue.toLowerCase(), /(shaadi|risht|faisla)/);
+  assert.ok(turn31.meterChanges.every((m) => (m.id === 'love' || m.id === 'trust') ? m.delta < 0 : true), `Expected negative delta on love/trust meters, got: ${JSON.stringify(turn31.meterChanges)}`);
+  for (const choice of turn31.storyChoices) {
+    assert.ok(!/tumhare dil mein kya hai/i.test(choice), `Romantic choice chip leaked on rejection: ${choice}`);
+  }
+
+  // Turn 32: user repeats exact same rejection — must stay guarded/contextual AND give a fresh reply
+  const turn32 = generateFallbackStoryTurn({
+    story: professorStory,
+    language: 'hinglish',
+    currentScene: 'kamre',
+    sceneIndex: 32,
+    userMessage: 'Saadi nahi karunga me tere se',
+    meters,
+    memories: [{ summary: 'Father urged you to accept Zara because of family debt.', importance: 8 }],
+    recentMessages: [
+      { role: 'user', userText: 'Saadi nahi karunga me tere se' },
+      { role: 'story', beats: turn31.beats },
+    ],
+  });
+
+  const t32Narration = turn32.beats.find((b) => b.type === 'narration')?.text || '';
+  const t32Dialogue = turn32.beats.find((b) => b.type === 'dialogue')?.text || '';
+  assert.equal(turn32.fallbackCategory, 'conflict');
+  assert.ok(/^[A-Z\u0900-\u097F]/.test(t32Narration), `Narration must not start lowercase: ${t32Narration}`);
+  assert.ok(!/Father se judi|Thodi door khade Father/i.test(t32Narration), `Father leaked in narration: ${t32Narration}`);
+  assert.notEqual(t32Dialogue, t31Dialogue);
+  assert.match(t32Dialogue.toLowerCase(), /(shaadi|risht|faisla|izzat)/);
+
+  // Neutral scene turn with Secret Love 24 & Family Relief 61 must NOT falsely act warm/romantic
+  const neutralTurn = generateFallbackStoryTurn({
+    story: professorStory,
+    language: 'hinglish',
+    currentScene: 'kamre',
+    sceneIndex: 33,
+    userMessage: 'Mujhe tumse baat karni hai',
+    meters,
+  });
+  const nNarration = neutralTurn.beats.find((b) => b.type === 'narration')?.text || '';
+  const nDialogue = neutralTurn.beats.find((b) => b.type === 'dialogue')?.text || '';
+  assert.ok(/^[A-Z]/.test(nNarration), `Neutral kamre narration should be capitalized: ${nNarration}`);
+  assert.ok(!/Father/i.test(nNarration), `Father should not appear in narration: ${nNarration}`);
+  assert.ok(!/(tension thodi kam lagne lagi|hum ek doosre ko sach mein samajhne lage)/i.test(nDialogue), `False warmTrust with Secret Love=24: ${nDialogue}`);
+});
+

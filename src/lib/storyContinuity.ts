@@ -389,6 +389,12 @@ function isProfaneOrHostileMessage(msg: string): boolean {
   return false;
 }
 
+const MARRIAGE_OR_BOND_REJECTION_RE =
+  /(?:\b(?:saadi|shadi|shaadi|shaddi|rishta|biyah|marry|marriage|engagement|sagai)\b[^.!?\n]{0,32}\b(?:nahi|nai|na|mat|mana|refuse|reject|never|not|won'?t|don'?t|tod|khatam)\b|\b(?:nahi|nai|na|not|never|won'?t|don'?t)\b[^.!?\n]{0,32}\b(?:saadi|shadi|shaadi|shaddi|rishta|biyah|marry|marriage|engagement|sagai)\b|(?:pyaar|pyar|love|relationship|saath)\s+(?:nahi|nai|na|mat|khatam|tod)|i\s+(?:don'?t|do\s+not|never)\s+love\s+you|(?:tumse|tujhse|tere\s*se)\s*(?:pyaar|pyar|saadi|shadi|shaadi|rishta)\s*nahi|शादी\s*नहीं|रिश्ता\s*नहीं|शादी\s*से\s*इंकार)/i;
+
+const PERSONAL_REFUSAL_RE =
+  /(?:^(?:nahi|nai|na|no|nope|never|mat|mana|stay|ruko|wait|ruk|नहीं|रुको)\b|\b(?:nahi\s*(?:karung[ai]|karna|karni|chaht[aei]|chahiye|rehna|maanna|jaung[ai]|aaung[ai]|baat\s*karn[aei]|sunn[aei])|tere\s*se\s*nahi|tera\s*saath\s*nahi|tumse\s*nahi|don'?t\s*want\s*(?:to|this|you)|won'?t\s*(?:do|go|stay|talk|listen)|never\s*with\s*you)\b)/i;
+
 function resolveShortScenePlace(
   rawScene: string | undefined,
   storySetting: string | undefined,
@@ -493,6 +499,11 @@ function classifyConversationalIntent(params: {
       msg
     )
   ) {
+    return { category: 'conflict', intent: 'conflict' };
+  }
+
+  // 2b. Explicit marriage, engagement, or bond rejection (must precede affection rule containing "shaadi"/"pyaar")
+  if (MARRIAGE_OR_BOND_REJECTION_RE.test(msg)) {
     return { category: 'conflict', intent: 'conflict' };
   }
 
@@ -675,8 +686,8 @@ function classifyConversationalIntent(params: {
     return { category: story.isYoursCompanion ? 'interaction' : 'dialogue', intent: 'agreement' };
   }
 
-  // 19. Refusal / Wait / Stop
-  if (/^(nahi|na|no|nope|never|mat|mana|stay|ruko|wait|ruk|नहीं|रुको)\b/i.test(msg)) {
+  // 19. Refusal / Wait / Stop (supports mid-sentence personal refusals without hijacking "koi baat nahi")
+  if (PERSONAL_REFUSAL_RE.test(msg) && !/\bkoi\s*baat\s*nahi\b/i.test(msg)) {
     return { category: story.isYoursCompanion ? 'interaction' : 'dialogue', intent: 'refusal' };
   }
 
@@ -704,14 +715,20 @@ function pickMeterAdjustment(
 ): { id: string; delta: number; reason?: string }[] {
   if (!Array.isArray(meters) || meters.length === 0) return [];
   const lower = userMessage.toLowerCase();
+  const isMarriageRejection = MARRIAGE_OR_BOND_REJECTION_RE.test(lower);
+  const isSoftPause = intent === 'refusal' && /^(?:ruko|wait|stay|ruk)\b/i.test(lower.trim());
+  const isHardRefusal = intent === 'refusal' && !isSoftPause;
   const isHostile =
     intent === 'threat' ||
     intent === 'conflict' ||
     category === 'conflict' ||
+    isMarriageRejection ||
     isProfaneOrHostileMessage(lower) ||
     /(hate|shut up|stupid|lie|leave|threat|idiot|gussa|ignore|dafa|marunga|maarunga)/i.test(lower);
+  const isNegative = isHostile || isHardRefusal;
   const positiveCue =
-    !isHostile &&
+    !isNegative &&
+    !isSoftPause &&
     (intent === 'apology' ||
       intent === 'affection' ||
       intent === 'hangout' ||
@@ -723,12 +740,23 @@ function pickMeterAdjustment(
 
   const changes: { id: string; delta: number; reason?: string }[] = [];
   for (const m of meters.slice(0, 2)) {
-    const idLower = m.id.toLowerCase();
+    const idLower = `${m.id} ${m.label || ''}`.toLowerCase();
     let delta = 1;
-    if (idLower.includes('hate') || idLower.includes('fear') || idLower.includes('jealous') || idLower.includes('tension')) {
-      delta = intent === 'threat' ? 6 : isHostile ? 4 : positiveCue || category === 'emotional' ? -3 : 0;
+    if (/(hate|fear|jealous|tension|anger|doubt|resent|danger|risk|suspicion)/.test(idLower)) {
+      delta = intent === 'threat' ? 6 : isHostile ? 4 : isHardRefusal ? 2 : positiveCue || category === 'emotional' ? -3 : 0;
     } else {
-      delta = intent === 'threat' ? -5 : isHostile ? -3 : positiveCue || category === 'emotional' || category === 'interaction' ? 3 : 1;
+      delta =
+        intent === 'threat'
+          ? -5
+          : isHostile
+          ? -3
+          : isHardRefusal
+          ? -2
+          : isSoftPause
+          ? 0
+          : positiveCue || category === 'emotional' || category === 'interaction'
+          ? 3
+          : 1;
     }
     if (delta !== 0) {
       changes.push({ id: m.id, delta, reason: `Story mode (${intent})` });
@@ -1717,6 +1745,7 @@ function buildLocalizedFallbackChoices(params: {
   hasHighRomance?: boolean;
   hasHighObsession?: boolean;
   isProfane?: boolean;
+  isRejection?: boolean;
   sceneIndex: number;
   seedOffset: number;
 }): string[] {
@@ -1729,9 +1758,11 @@ function buildLocalizedFallbackChoices(params: {
     hasHighRomance = false,
     hasHighObsession = false,
     isProfane = false,
+    isRejection = false,
     sceneIndex,
     seedOffset,
   } = params;
+  const effectiveCategory: FallbackSceneCategory = isRejection ? 'conflict' : category;
   const firstLead = leadName.split(/\s+/)[0] || leadName;
   const pickIdx = sceneIndex + seedOffset;
 
@@ -1793,7 +1824,7 @@ function buildLocalizedFallbackChoices(params: {
         [`आज बिना किसी झिझक के दिल खोल दो`, `बताओ, अभी इस वक़्त कैसा लग रहा है?`],
       ],
     };
-    const pool = map[category] || map.dialogue;
+    const pool = map[effectiveCategory] || map.dialogue;
     return pool[pickIdx % pool.length];
   }
 
@@ -1855,7 +1886,7 @@ function buildLocalizedFallbackChoices(params: {
         [`No more guessing—just say it`, `Wait—did you mean what you just said?`],
       ],
     };
-    const pool = map[category] || map.dialogue;
+    const pool = map[effectiveCategory] || map.dialogue;
     return pool[pickIdx % pool.length];
   }
 
@@ -1931,7 +1962,7 @@ function buildLocalizedFallbackChoices(params: {
       [`Aaj bina kisi dar ke dil khol do`, `Batao, abhi iss waqt kaisa feel ho raha hai?`],
     ],
   };
-  const pool = map[category] || map.dialogue;
+  const pool = map[effectiveCategory] || map.dialogue;
   return pool[pickIdx % pool.length];
 }
 
@@ -1942,6 +1973,10 @@ const NON_ACTOR_CAPITALIZED_WORDS = new Set([
   'morning', 'evening', 'today', 'yesterday', 'tomorrow', 'monday', 'tuesday', 'wednesday', 'thursday',
   'friday', 'saturday', 'sunday', 'sorry', 'please', 'wait', 'what', 'why', 'how', 'who', 'love', 'hate',
   'trust', 'obsession', 'danger', 'illusion', 'story', 'main', 'haan', 'nahi', 'thik', 'theek', 'hata',
+  'father', 'mother', 'mom', 'dad', 'papa', 'mummy', 'mama', 'baba', 'bhai', 'behen', 'brother', 'sister',
+  'uncle', 'aunt', 'cousin', 'professor', 'teacher', 'principal', 'dean', 'sir', 'madam', 'maam', 'boss',
+  'guard', 'driver', 'doctor', 'police', 'husband', 'wife', 'family', 'parents', 'friend', 'friends',
+  'someone', 'everyone', 'nobody', 'saadi', 'shaadi', 'shadi',
 ]);
 
 function extractContextActors(params: {
@@ -1967,7 +2002,12 @@ function extractContextActors(params: {
   const contextBlob = `${currentScene} ${lastStoryDialogue} ${memories.map((m) => m.summary).join(' ')}`;
   for (const c of otherCast) {
     const first = (c.name || '').trim().split(/\s+/)[0];
-    if (first && first.length >= 2 && first.toLowerCase() !== leadLower) {
+    if (
+      first &&
+      first.length >= 2 &&
+      first.toLowerCase() !== leadLower &&
+      !NON_ACTOR_CAPITALIZED_WORDS.has(first.toLowerCase())
+    ) {
       if (new RegExp(`\\b${first}\\b`, 'i').test(contextBlob)) {
         return { mentionedInUser: '', actorInContext: first };
       }
@@ -2118,6 +2158,8 @@ function tryBuildContextAwareResponse(params: {
         leti: 'लेता',
         thaharti: 'ठहरता है',
         deti: 'देता',
+        jaati: 'जाता',
+        sambhalti: 'सँभालता',
       }
     : {
         looks: 'देखती है',
@@ -2135,6 +2177,8 @@ function tryBuildContextAwareResponse(params: {
         leti: 'लेती',
         thaharti: 'ठहरती है',
         deti: 'देती',
+        jaati: 'जाती',
+        sambhalti: 'सँभालती',
       };
 
   // 1. Profanity / Gaali / Hostile dismissal — sharp, zero smiling, reacts directly to the disrespect
@@ -2192,6 +2236,111 @@ function tryBuildContextAwareResponse(params: {
       {
         narration: `${leadName} ek kadam peeche hat kar bilkul thandi aur teekhi nazar se tumhe ${pHinglish.looks}.`,
         dialogue: `Gaali dekar aur badtameezi karke tum kuch bhi jeet nahi loge. Seedha bolna hai toh dhang se baat karo, warna yahin baat khatam.`,
+      },
+    ]);
+  }
+
+  // 1b. Marriage / Relationship / Commitment Rejection (e.g. "Saadi nahi karunga me tere se", "I won't marry you")
+  if (MARRIAGE_OR_BOND_REJECTION_RE.test(msgLower)) {
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `तुम्हारी बात सुनते ही ${leadName} एक पल के लिए बिल्कुल सन्न रह ${vHi.jaati} है; चेहरे से सारी नर्मी गायब होकर ठंडी सख़्ती में बदल जाती है।`,
+          dialogue:
+            hateVal >= 50 || trustVal <= 25
+              ? `शादी या इस रिश्ते की भीख तुमसे किसी ने माँगी भी नहीं है! पर कम से कम अपनी बात कहने का ढंग ठीक रखो।`
+              : `ऐसे अचानक शादी से मना करके तुम क्या साबित करना चाहते हो? एक बार सोच लो—यह फ़ैसला सिर्फ़ तुम्हारा अकेले का नहीं है।`,
+        },
+        {
+          narration: `${safeScene} में सन्नाटा उतर आता है। ${leadFirst} एक क़दम पीछे हटकर बेहद शांत मगर तीखे अंदाज़ में तुम्हारी ओर ${vHi.looks}।`,
+          dialogue: `ठीक है, मत करो शादी—किसी ने ज़बरदस्ती हाथ नहीं पकड़ा तुम्हारा। पर अब जो भी कहना है, साफ़-साफ़ और तमीज़ से बोलो।`,
+        },
+        {
+          narration: `${leadName} गहरी साँस लेकर ख़ुद को ${vHi.sambhalti} है, आँखों में हल्की चोट और साफ़ नाराज़गी दोनों हैं।`,
+          dialogue: `बार-बार एक ही ज़िद दोहराने से हालात नहीं बदलेंगे। अगर यह रिश्ता सच में नहीं चाहिए, तो आगे क्या करना है वह भी साफ़ बताओ।`,
+        },
+      ]);
+    }
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName} goes completely still for a heartbeat, the quiet tension in ${safeScene} turning razor-sharp.`,
+          dialogue:
+            hateVal >= 50 || trustVal <= 25
+              ? `Nobody is begging you to marry me, so drop the arrogant tone. Speak with basic respect or stay quiet.`
+              : `Saying you won't marry me like that doesn't erase everything riding on this. Think twice before making a mess of things.`,
+        },
+        {
+          narration: `${leadFirst} steps back a pace, jaw tightening while holding your gaze without blinking.`,
+          dialogue: `Fine—then don't. Nobody put a gun to your head, so say what you actually plan to do next instead of throwing rejections in my face.`,
+        },
+        {
+          narration: `${leadName} exhales slowly, masking the sting behind a cold, composed stare.`,
+          dialogue: `Repeating that line won't fix what's already complicated between our lives. Either talk through it calmly or walk out.`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `Tumhari baat sunte hi ${leadName} ek pal ke liye bilkul sann reh ${pHinglish.jaati} hai; ${pHinglish.her} aankhon mein jhatka aur thandi sakhti dono saaf utar aati hain.`,
+        dialogue:
+          hateVal >= 50 || trustVal <= 25
+            ? `Shaadi ya rishte ki bheekh koi maang bhi nahi raha tumse! Par apni baat kehne ka yeh badtameez lehza rakhne ki zaroorat nahi hai.`
+            : `Aise seedhe shaadi se mana karke tum baat yahin khatam samajh rahe ho? Ek baar soch lo—yeh faisla sirf tumhara akela nahi hai.`,
+      },
+      {
+        narration: `${safeScene} mein ek bhaari khamoshi chhaa jaati hai jab ${leadFirst} ek kadam peeche hat kar tumhe dhyan se ${pHinglish.looks}.`,
+        dialogue: `Theek hai, mat karo shaadi—kisi ne zabardasti haath nahi pakda tumhara. Par kam se kam saamne wale ki izzat rakh kar baat karna toh seekho.`,
+      },
+      {
+        narration: `${leadName} apni muththi halki si bheench ${pHinglish.leti} hai, chehre par halka dard aur teekha gussa chhupaate hue.`,
+        dialogue: `Baar-baar ek hi zidd dohrane se haalaat nahi badlenge. Agar tumhe yeh rishta manzoor hi nahi hai, toh khul kar batao—aage kya socha hai phir?`,
+      },
+      {
+        narration: `${safeScene} ka mahaul bilkul thanda pad jaata hai; ${leadFirst} bina nazar churaaye bilkul seedhe tumhare saamne ${pHinglish.stands}.`,
+        dialogue: `Apna faisla suna diya ho toh ab aage ki baat karo. Har baat par rishta todne ki zidd karne se kuch solve nahi hone wala.`,
+      },
+    ]);
+  }
+
+  // 1c. Mid-sentence or direct personal refusal ("Nahi karunga", "Tere se baat nahi karni", "Won't do this")
+  if (intent === 'refusal' && !/^(?:ruko|wait|stay|ruk)\b/i.test(trimmed)) {
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `${leadName} तुम्हारा साफ़ इंकार सुनकर ठहर ${vHi.jaati} है और सीधे तुम्हारी ओर ${vHi.looks}।`,
+          dialogue: `ठीक है, जब तुम्हारा मन नहीं है तो कोई ज़बरदस्ती नहीं—पर कम से कम वजह तो साफ़-साफ़ बता दो।`,
+        },
+        {
+          narration: `${safeScene} की ख़ामोशी के बीच ${leadFirst} अपने हाथ बांधकर गंभीर स्वर में ${vHi.speaks}।`,
+          dialogue: `हर बात को ऐसे सीधा मना करके टाल देने से मसला हल नहीं होगा। बताओ, आख़िर चाहते क्या हो?`,
+        },
+      ]);
+    }
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName} pauses at your blunt refusal, eyes narrowing slightly in ${safeScene}.`,
+          dialogue: `Alright, nobody is forcing you—but if you're shutting this down, at least give me an honest reason why.`,
+        },
+        {
+          narration: `${leadFirst} folds ${pEn.pos} arms and keeps ${pEn.pos} voice flat and measured.`,
+          dialogue: `Digging your heels in like that won't make this go away. Tell me straight what your problem actually is.`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `Tumhara seedha inkaar sun kar ${leadName} ek second ruk ${pHinglish.jaati} hai aur gambhir nazar se tumhe ${pHinglish.looks}.`,
+        dialogue: `Theek hai, jab karna hi nahi hai toh zabardasti bhi nahi—par aise seedhe mana karne ke peeche asli wajah kya hai?`,
+      },
+      {
+        narration: `${safeScene} mein thodi sakhti ke saath ${leadFirst} bilkul shaant aawaz mein tumhari taraf ${pHinglish.turns}.`,
+        dialogue: `Sirf mana kar dene se baat khatam nahi ho jaati. Agar nahi manzoor toh seedhe wajah batao, baat ghumaao mat.`,
+      },
+      {
+        narration: `${leadName} halki si thandi saans chhod kar seedhe tumhari aankhon mein ${pHinglish.looks}.`,
+        dialogue: `Apni zidd par ade rehna hai toh theek hai, par baad mein yeh mat kehna ki maine tumhari baat suni nahi.`,
       },
     ]);
   }
@@ -2875,17 +3024,27 @@ export function generateFallbackStoryTurn(params: {
   const safeScene = resolvedPlace || 'the scene';
   const baseScene = safeScene;
   const leadFirst = lead.name.split(/\s+/)[0] || lead.name;
-  const secondFirst = second ? second.name.split(/\s+/)[0] || second.name : '';
+  const rawSecondFirst = second ? second.name.split(/\s+/)[0] || second.name : '';
+  const secondFirst =
+    rawSecondFirst && !NON_ACTOR_CAPITALIZED_WORDS.has(rawSecondFirst.toLowerCase()) ? rawSecondFirst : '';
   const isMaleLead = /^(male|man|boy|m)\b/i.test((lead.gender || '').trim());
   const roleShort = cleanSnippet(lead.role || lead.relationshipToUser || 'saathi', 55);
 
-  const trustMeter = meters.find((m) => /(trust|bharosa|yakeen|faith)/i.test(`${m.id} ${m.label || ''}`));
+  const trustMeter =
+    meters.find(
+      (m) =>
+        /(trust|bharosa|yakeen|faith)/i.test(`${m.id} ${m.label || ''}`) &&
+        !/(relief|secrecy|secret|reputation|suspicion|mystery|drama)/i.test(`${m.id} ${m.label || ''}`)
+    ) || meters.find((m) => /(trust|bharosa|yakeen|faith)/i.test(m.id));
   const loveMeter = meters.find((m) => /(love|affection|romance|bond|crush|closeness)/i.test(`${m.id} ${m.label || ''}`));
   const hateMeter = meters.find((m) => /(hate|fear|jealous|tension|anger|doubt|resent)/i.test(`${m.id} ${m.label || ''}`));
   const obsessionMeter = meters.find((m) => /(obsession|possessive|fixation)/i.test(`${m.id} ${m.label || ''}`));
   const dangerMeter = meters.find((m) => /(danger|threat|risk)/i.test(`${m.id} ${m.label || ''}`));
   const positiveMeter = meters.find(
-    (m) => !/(hate|fear|jealous|tension|anger|doubt|danger|obsession|threat|risk)/i.test(`${m.id} ${m.label || ''}`)
+    (m) =>
+      !/(hate|fear|jealous|tension|anger|doubt|danger|obsession|threat|risk|relief|secrecy|secret|reputation|suspicion|mystery|drama)/i.test(
+        `${m.id} ${m.label || ''}`
+      )
   );
 
   const hateVal = hateMeter?.value ?? 0;
@@ -2900,14 +3059,15 @@ export function generateFallbackStoryTurn(params: {
   const isThrillerGenre = /(thriller|obsess|stalk|dark|crime|psychological|suspense)/i.test(
     `${story.title || ''} ${story.primaryCategory || ''} ${(story.tags || []).join(' ')}`
   );
-  const hasWarmTrust = !isSevere && trustVal >= 55 && hateVal < 55;
+  const isRejectionTurn = isSevere || intent === 'refusal';
+  const hasWarmTrust = !isRejectionTurn && trustVal >= 55 && hateVal < 55 && (!loveMeter || loveVal >= 35);
   const hasHighRomance =
-    !isSevere &&
+    !isRejectionTurn &&
     hateVal <= 35 &&
     ((loveVal >= 60 && trustVal >= 35) ||
       (Boolean(story.isYoursCompanion) && (positiveMeter?.value ?? 0) >= 60) ||
       (isRomanticGenre && (positiveMeter?.value ?? 0) >= 75 && hateVal <= 25));
-  const hasHighObsession = !isSevere && (obsessionVal >= 60 || dangerVal >= 60 || (isThrillerGenre && !hasHighRomance));
+  const hasHighObsession = !isRejectionTurn && (obsessionVal >= 60 || dangerVal >= 60 || (isThrillerGenre && !hasHighRomance));
 
   const usedTexts = extractRecentUsedTexts(recentMessages);
   for (const excluded of excludeTexts) {
@@ -4046,9 +4206,12 @@ export function generateFallbackStoryTurn(params: {
     nextScene = selected.nextScene;
   }
 
+  const formatBeatText = (text: string): string =>
+    stripDoubleQuotes(text).replace(/^([a-z])/, (_, ch: string) => ch.toUpperCase());
+
   const beats: StoryBeat[] = [
-    { type: 'narration', text: stripDoubleQuotes(selected.narration) },
-    { type: 'dialogue', speakerName: lead.name, text: stripDoubleQuotes(selected.dialogue) },
+    { type: 'narration', text: formatBeatText(selected.narration) },
+    { type: 'dialogue', speakerName: lead.name, text: formatBeatText(selected.dialogue) },
   ];
 
   if (
@@ -4057,7 +4220,7 @@ export function generateFallbackStoryTurn(params: {
     selected.secondDialogue &&
     second.name.toLowerCase() !== lead.name.toLowerCase()
   ) {
-    beats.push({ type: 'dialogue', speakerName: second.name, text: stripDoubleQuotes(selected.secondDialogue) });
+    beats.push({ type: 'dialogue', speakerName: second.name, text: formatBeatText(selected.secondDialogue) });
   }
 
   const meterChanges = pickMeterAdjustment(meters, category, intent, userMessage);
@@ -4071,6 +4234,7 @@ export function generateFallbackStoryTurn(params: {
     hasHighRomance,
     hasHighObsession,
     isProfane,
+    isRejection: isRejectionTurn,
     sceneIndex,
     seedOffset: recentStoryCount + usedTexts.size + (mode === 'regenerate' ? 1 : 0),
   });
@@ -4117,14 +4281,18 @@ export function generateFallbackSuggestions(params: {
   const obsessionMeter = meters.find((m) => /(obsession|possessive|fixation)/i.test(`${m.id} ${m.label || ''}`));
   const dangerMeter = meters.find((m) => /(danger|threat|risk)/i.test(`${m.id} ${m.label || ''}`));
   const positiveMeter = meters.find(
-    (m) => !/(hate|fear|jealous|tension|anger|doubt|danger|obsession|threat|risk)/i.test(`${m.id} ${m.label || ''}`)
+    (m) =>
+      !/(hate|fear|jealous|tension|anger|doubt|danger|obsession|threat|risk|relief|secrecy|secret|reputation|suspicion|mystery|drama)/i.test(
+        `${m.id} ${m.label || ''}`
+      )
   );
 
   const hateVal = hateMeter?.value ?? 0;
+  const loveVal = loveMeter?.value ?? 0;
   const trustVal = trustMeter?.value ?? positiveMeter?.value ?? 40;
   const hasHighRomance =
     hateVal <= 35 &&
-    (((loveMeter?.value ?? 0) >= 60 && trustVal >= 35) ||
+    ((loveVal >= 60 && trustVal >= 35) ||
       (Boolean(params.story.isYoursCompanion) && (positiveMeter?.value ?? 0) >= 60));
   const isThrillerGenre = /(thriller|obsess|stalk|dark|crime|psychological|suspense)/i.test(
     `${params.story.title || ''} ${params.story.primaryCategory || ''} ${(params.story.tags || []).join(' ')}`
