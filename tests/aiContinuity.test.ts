@@ -1905,5 +1905,62 @@ test('29. Continuity handles English scene/memory cleanup, obsessive name check-
   });
   const maleText = maleCheckIn.beats.map((b) => b.text).join(' ');
   assert.ok(!/\b(chali jaungi|gayi|aayi thi|kar leti|chhodti|dekhti hai)\b/i.test(maleText), `Feminine verb on male lead: ${maleText}`);
-});
 
+  // 6) Natural everyday conversational understanding & third-person actor speaker stability
+  const whereGoing = generateFallbackStoryTurn({
+    story: sheHatesStory,
+    language: 'hinglish',
+    currentScene: 'The Villa',
+    sceneIndex: 42,
+    userMessage: 'Kahan ja rahi ho?',
+  });
+  assert.notEqual(whereGoing.fallbackCategory, 'transition');
+  assert.match((whereGoing.beats.find((b) => b.type === 'dialogue')?.text || '').toLowerCase(), /kahin nahi ja rahi/);
+
+  const pushAway = generateFallbackStoryTurn({
+    story: sheHatesStory,
+    language: 'hinglish',
+    currentScene: 'The Villa',
+    sceneIndex: 43,
+    userMessage: 'Door hato mujhse',
+  });
+  assert.equal(pushAway.fallbackCategory, 'conflict');
+
+  const aboutSamar = generateFallbackStoryTurn({
+    story: sheHatesStory,
+    language: 'hinglish',
+    currentScene: 'The Villa',
+    sceneIndex: 44,
+    userMessage: 'Samar ne kya kaha tumse?',
+  });
+  const aboutSamarBeat = aboutSamar.beats.find((b) => b.type === 'dialogue');
+  assert.equal(aboutSamarBeat?.speakerName, 'Isha Sharma');
+  assert.ok((aboutSamarBeat?.text || '').includes('Samar'));
+
+  const hungryTurn = generateFallbackStoryTurn({
+    story: sheHatesStory,
+    language: 'hinglish',
+    currentScene: 'The Villa',
+    sceneIndex: 45,
+    userMessage: 'Mujhe bhook lagi hai',
+  });
+  assert.match((hungryTurn.beats.find((b) => b.type === 'dialogue')?.text || '').toLowerCase(), /(bhook|kha|order|kitchen)/);
+
+  const sleepyTurn = generateFallbackStoryTurn({
+    story: sheHatesStory,
+    language: 'hinglish',
+    currentScene: 'The Villa',
+    sceneIndex: 46,
+    userMessage: 'Neend aa rahi hai',
+  });
+  assert.match((sleepyTurn.beats.find((b) => b.type === 'dialogue')?.text || '').toLowerCase(), /(neend|aaram|let)/);
+
+  const waterTurn = generateFallbackStoryTurn({
+    story: sheHatesStory,
+    language: 'hinglish',
+    currentScene: 'The Villa',
+    sceneIndex: 47,
+    userMessage: 'Ek glass paani milega?',
+  });
+  assert.match((waterTurn.beats.find((b) => b.type === 'dialogue')?.text || '').toLowerCase(), /paani/);
+});

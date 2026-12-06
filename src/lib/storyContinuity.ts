@@ -486,10 +486,10 @@ function classifyConversationalIntent(params: {
     return { category: 'conflict', intent: 'threat' };
   }
 
-  // 2. Hostility / profanity / argument / insults
+  // 2. Hostility / profanity / argument / insults / pushing away
   if (
     isProfaneOrHostileMessage(msg) ||
-    /(\b(?:fight|shut\s*up|hate|leave|dare|warning|stop|threat|angry|gussa|challenge|lie|jhooth|jhoot|betray|dafa|nikal|bhag|bhaag|bakwas|tameez|badtameez|bewakoof|pagal|ghatiya|kamina|kamine|harami|saale|idiot|stupid|fool|nonsense|chup|nafrat|jhagda|rude)\b|गुस्सा|नफरत|चुप|बकवास|निकल|दफा|🤬|😡)/i.test(
+    /(\b(?:fight|shut\s*up|hate|leave|dare|warning|stop|threat|angry|gussa|challenge|lie|jhooth|jhoot|betray|dafa|nikal|bhag|bhaag|bakwas|tameez|badtameez|bewakoof|pagal|ghatiya|kamina|kamine|harami|saale|idiot|stupid|fool|nonsense|chup|nafrat|jhagda|rude|door\s*hat[eo]?|peeche\s*hat[eo]?|door\s*raho|back\s*off|stay\s*away|get\s*away)\b|गुस्सा|नफरत|चुप|बकवास|निकल|दफा|दूर\s*हट|🤬|😡)/i.test(
       msg
     )
   ) {
@@ -514,7 +514,7 @@ function classifyConversationalIntent(params: {
   }
 
   if (
-    /(\b(?:kya\s*kar\s*rah|kahan\s*ho|kahan\s*hai|kidhar\s*ho|what\s*are\s*you\s*doing|where\s*are\s*you|kahan\s*ja\s*rah)\b|क्या\s*कर\s*रह|कहाँ\s*हो)/i.test(
+    /(\b(?:kya\s*kar\s*rah[aei]?|kahan\s*ho|kahan\s*hai|kidhar\s*ho|what\s*are\s*you\s*doing|where\s*are\s*you|where\s*are\s*you\s*going|kahan\s*ja\s*rah[aei]?)\b|क्या\s*कर\s*रह|कहाँ\s*हो|कहाँ\s*जा\s*रह)/i.test(
       msg
     )
   ) {
@@ -558,8 +558,12 @@ function classifyConversationalIntent(params: {
     return { category: 'emotional', intent: 'secret_promise' };
   }
 
-  // 5. Mystery / secret / investigation
-  if (/(\b(?:secret|hidden|truth|clue|raaz|sach|investigate|phone|letter|key|why\s*did|proof|saboot)\b|राज़|सच|सबूत)/i.test(msg)) {
+  // 5. Mystery / secret / investigation (avoid hijacking plain "sach bolo")
+  if (
+    /(\b(?:secret|hidden|clue|raaz|investigate|phone|letter|key|proof|saboot|sach\s*chhupa|chhupa\s*rah)\b|राज़|सबूत)/i.test(
+      msg
+    )
+  ) {
     return { category: 'mystery', intent: 'mystery' };
   }
 
@@ -569,7 +573,7 @@ function classifyConversationalIntent(params: {
   }
 
   // 7. Food / Sleep / Daily routine
-  if (/(\b(?:khana|khaya|khayi|bhook|hungry|breakfast|lunch|dinner|neend|sleep|soye|soyi|thak|tired|rest|paani|water)\b|खाना|भूख|नींद|थक)/i.test(msg)) {
+  if (/(\b(?:khana|khaya|khayi|bhook|hungry|breakfast|lunch|dinner|neend|sleep|sona|soye|soyi|thak|tired|rest|paani|water|pyaas|thirsty)\b|खाना|भूख|नींद|थक|पानी)/i.test(msg)) {
     return { category: 'interaction', intent: 'ask_food_sleep' };
   }
 
@@ -597,18 +601,25 @@ function classifyConversationalIntent(params: {
   }
 
   // 11. Goodbye / Pause
-  if (/\b(bye|goodbye|ja\s*raha|ja\s*rahi|chalta\s*hoon|chalti\s*hoon|good\s*night|kal\s*milte|see\s*you|alvida)\b/i.test(msg)) {
+  if (
+    /\b(bye|goodbye|ja\s*raha\s*hoon|ja\s*rahi\s*hoon|chalta\s*hoon|chalti\s*hoon|good\s*night|kal\s*milte|see\s*you|alvida)\b/i.test(
+      msg
+    )
+  ) {
     return { category: 'transition', intent: 'bye_pause' };
   }
 
-  // 12. Time / Schedule / Plan
-  if (/(\b(?:kab|kitne\s*baje|kal|aaj\s*shaam|tonight|today|tomorrow|timing|schedule)\b|कब|आज|कल)/i.test(msg)) {
+  // 12. Time / Schedule / Plan (ignore past event questions like "kal raat kya hua tha")
+  if (
+    /(\b(?:kab|kitne\s*baje|kal|aaj\s*shaam|tonight|today|tomorrow|timing|schedule)\b|कब|आज|कल)/i.test(msg) &&
+    !/(?:kya\s*hua\s*tha|hua\s*tha|what\s*happened)/i.test(msg)
+  ) {
     return { category: 'progression', intent: 'ask_time_plan' };
   }
 
-  // 13. Explicit movement / scene transition
+  // 13. Explicit movement / scene transition (avoid false match on Hinglish "door" = far)
   if (
-    /(\b(?:enter|door|outside|room|campus|office|night|car|hall|garden|park|ghar|bahar|terrace|balcony|hostel|corridor)\b|बाहर|घर|कमरे)/i.test(
+    /(\b(?:enter|darwaza|outside|bahar\s*chale|terrace\s*pe|balcony\s*pe|room\s*ke\s*bahar|garden\s*mein|park\s*mein)\b|(?:open|close|shut|lock|knock|at|near|by|walk\s*to)\s+(?:the\s+)?door\b|बाहर\s*चल|दरवाज़ा)/i.test(
       msg
     )
   ) {
@@ -765,10 +776,28 @@ const OVERLAP_STOPWORDS = new Set([
   'हैं', 'में', 'और', 'पर', 'तरफ़', 'लिए', 'साथ', 'भी', 'नहीं', 'कुछ', 'यह', 'वह', 'तुम', 'तुम्हें', 'तुम्हारी', 'तुम्हारे', 'एक', 'कर', 'रहा', 'रही',
 ]);
 
-function hasStrongOverlap(candidateText: string, usedTexts: Set<string>): boolean {
+function hasStrongOverlap(
+  candidateText: string,
+  usedTexts: Set<string>,
+  strictSentence = false
+): boolean {
   const norm = normalizeForMatch(candidateText);
   if (!norm) return false;
   if (usedTexts.has(norm)) return true;
+
+  if (strictSentence) {
+    const sentences = candidateText
+      .split(/[.!?।]+|—/)
+      .map((s) => normalizeForMatch(s))
+      .filter((s) => s.split(' ').length >= 4);
+    if (sentences.length > 0) {
+      for (const prev of usedTexts) {
+        if (sentences.some((s) => prev.includes(s))) {
+          return true;
+        }
+      }
+    }
+  }
 
   const candTokens = new Set(norm.split(' ').filter((w) => w.length > 2 && !OVERLAP_STOPWORDS.has(w)));
   if (candTokens.size < 4) return false;
@@ -1062,25 +1091,30 @@ function synthesizeUniqueFallbackTemplate(
     const maxAttempts = 120;
     const baseStep1 = stepNum % (openers.length * middles.length);
     const baseStep2 = stepNum % (replies.length * closings.length);
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      const idx1 = (baseStep1 + attempt) % (openers.length * middles.length);
-      const idx2 = (baseStep2 + attempt) % (replies.length * closings.length);
-      const r1 = idx1 % openers.length;
-      const k1 = Math.floor(idx1 / openers.length);
-      const r2 = idx2 % replies.length;
-      const k2 = Math.floor(idx2 / replies.length);
-      const i1 = r1;
-      const i2 = (k1 + r1) % middles.length;
-      const i3 = r2;
-      const i4 = (k2 + r2) % closings.length;
-      const narration = stripDoubleQuotes(`${openers[i1]} ${middles[i2]}`);
-      const dialogue = stripDoubleQuotes(`${replies[i3]} ${closings[i4]}`);
-      if (!hasStrongOverlap(narration, usedTexts) && !hasStrongOverlap(dialogue, usedTexts)) {
-        return {
-          narration,
-          dialogue,
-          nextScene: attempt % 3 === 0 || category === 'transition' ? sceneShifts[(stepNum + attempt) % sceneShifts.length] : undefined,
-        };
+    for (const strictSentence of [true, false]) {
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        const idx1 = (baseStep1 + attempt) % (openers.length * middles.length);
+        const idx2 = (baseStep2 + attempt) % (replies.length * closings.length);
+        const r1 = idx1 % openers.length;
+        const k1 = Math.floor(idx1 / openers.length);
+        const r2 = idx2 % replies.length;
+        const k2 = Math.floor(idx2 / replies.length);
+        const i1 = r1;
+        const i2 = (k1 + r1) % middles.length;
+        const i3 = r2;
+        const i4 = (k2 + r2) % closings.length;
+        const narration = stripDoubleQuotes(`${openers[i1]} ${middles[i2]}`);
+        const dialogue = stripDoubleQuotes(`${replies[i3]} ${closings[i4]}`);
+        if (
+          !hasStrongOverlap(narration, usedTexts, strictSentence) &&
+          !hasStrongOverlap(dialogue, usedTexts, strictSentence)
+        ) {
+          return {
+            narration,
+            dialogue,
+            nextScene: attempt % 3 === 0 || category === 'transition' ? sceneShifts[(stepNum + attempt) % sceneShifts.length] : undefined,
+          };
+        }
       }
     }
 
@@ -1283,25 +1317,30 @@ function synthesizeUniqueFallbackTemplate(
     const maxAttempts = 120;
     const baseStep1 = stepNum % (openers.length * middles.length);
     const baseStep2 = stepNum % (replies.length * closings.length);
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      const idx1 = (baseStep1 + attempt) % (openers.length * middles.length);
-      const idx2 = (baseStep2 + attempt) % (replies.length * closings.length);
-      const r1 = idx1 % openers.length;
-      const k1 = Math.floor(idx1 / openers.length);
-      const r2 = idx2 % replies.length;
-      const k2 = Math.floor(idx2 / replies.length);
-      const i1 = r1;
-      const i2 = (k1 + r1) % middles.length;
-      const i3 = r2;
-      const i4 = (k2 + r2) % closings.length;
-      const narration = stripDoubleQuotes(`${openers[i1]} ${middles[i2]}`);
-      const dialogue = stripDoubleQuotes(`${replies[i3]} ${closings[i4]}`);
-      if (!hasStrongOverlap(narration, usedTexts) && !hasStrongOverlap(dialogue, usedTexts)) {
-        return {
-          narration,
-          dialogue,
-          nextScene: attempt % 3 === 0 || category === 'transition' ? sceneShifts[(stepNum + attempt) % sceneShifts.length] : undefined,
-        };
+    for (const strictSentence of [true, false]) {
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        const idx1 = (baseStep1 + attempt) % (openers.length * middles.length);
+        const idx2 = (baseStep2 + attempt) % (replies.length * closings.length);
+        const r1 = idx1 % openers.length;
+        const k1 = Math.floor(idx1 / openers.length);
+        const r2 = idx2 % replies.length;
+        const k2 = Math.floor(idx2 / replies.length);
+        const i1 = r1;
+        const i2 = (k1 + r1) % middles.length;
+        const i3 = r2;
+        const i4 = (k2 + r2) % closings.length;
+        const narration = stripDoubleQuotes(`${openers[i1]} ${middles[i2]}`);
+        const dialogue = stripDoubleQuotes(`${replies[i3]} ${closings[i4]}`);
+        if (
+          !hasStrongOverlap(narration, usedTexts, strictSentence) &&
+          !hasStrongOverlap(dialogue, usedTexts, strictSentence)
+        ) {
+          return {
+            narration,
+            dialogue,
+            nextScene: attempt % 3 === 0 || category === 'transition' ? sceneShifts[(stepNum + attempt) % sceneShifts.length] : undefined,
+          };
+        }
       }
     }
 
@@ -1517,7 +1556,7 @@ function synthesizeUniqueFallbackTemplate(
     : hasHighObsession
     ? [
         `Ab nazrein milao aur seedha jawab do.`,
-        `Main kahin nahi ja rahi—tum bhi kahin nahi ja sakte.`,
+        `Main kahin nahi ja ${p.rahi}—tum bhi kahin nahi ja sakte.`,
         `Bolo, kya chhupane ki koshish hai?`,
         `Mujhse jhooth bolne ka koi fayda nahi hoga.`,
       ]
@@ -1554,25 +1593,30 @@ function synthesizeUniqueFallbackTemplate(
   const maxAttempts = 120;
   const baseStep1 = stepNum % (openers.length * middles.length);
   const baseStep2 = stepNum % (replies.length * closings.length);
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const idx1 = (baseStep1 + attempt) % (openers.length * middles.length);
-    const idx2 = (baseStep2 + attempt) % (replies.length * closings.length);
-    const r1 = idx1 % openers.length;
-    const k1 = Math.floor(idx1 / openers.length);
-    const r2 = idx2 % replies.length;
-    const k2 = Math.floor(idx2 / replies.length);
-    const i1 = r1;
-    const i2 = (k1 + r1) % middles.length;
-    const i3 = r2;
-    const i4 = (k2 + r2) % closings.length;
-    const narration = stripDoubleQuotes(`${openers[i1]} ${middles[i2]}`);
-    const dialogue = stripDoubleQuotes(`${replies[i3]} ${closings[i4]}`);
-    if (!hasStrongOverlap(narration, usedTexts) && !hasStrongOverlap(dialogue, usedTexts)) {
-      return {
-        narration,
-        dialogue,
-        nextScene: attempt % 3 === 0 || category === 'transition' ? sceneShifts[(stepNum + attempt) % sceneShifts.length] : undefined,
-      };
+  for (const strictSentence of [true, false]) {
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const idx1 = (baseStep1 + attempt) % (openers.length * middles.length);
+      const idx2 = (baseStep2 + attempt) % (replies.length * closings.length);
+      const r1 = idx1 % openers.length;
+      const k1 = Math.floor(idx1 / openers.length);
+      const r2 = idx2 % replies.length;
+      const k2 = Math.floor(idx2 / replies.length);
+      const i1 = r1;
+      const i2 = (k1 + r1) % middles.length;
+      const i3 = r2;
+      const i4 = (k2 + r2) % closings.length;
+      const narration = stripDoubleQuotes(`${openers[i1]} ${middles[i2]}`);
+      const dialogue = stripDoubleQuotes(`${replies[i3]} ${closings[i4]}`);
+      if (
+        !hasStrongOverlap(narration, usedTexts, strictSentence) &&
+        !hasStrongOverlap(dialogue, usedTexts, strictSentence)
+      ) {
+        return {
+          narration,
+          dialogue,
+          nextScene: attempt % 3 === 0 || category === 'transition' ? sceneShifts[(stepNum + attempt) % sceneShifts.length] : undefined,
+        };
+      }
     }
   }
 
@@ -2028,6 +2072,8 @@ function tryBuildContextAwareResponse(params: {
         chhodti: 'chhodta',
         jaati: 'jaata',
         gayi: 'gaya',
+        turns: 'mudta hai',
+        sakti: 'sakta',
       }
     : {
         looks: 'dekhti hai',
@@ -2049,6 +2095,8 @@ function tryBuildContextAwareResponse(params: {
         chhodti: 'chhodti',
         jaati: 'jaati',
         gayi: 'gayi',
+        turns: 'mudti hai',
+        sakti: 'sakti',
       };
 
   const pEn = isMaleLead ? { sub: 'he', obj: 'him', pos: 'his' } : { sub: 'she', obj: 'her', pos: 'her' };
@@ -2069,6 +2117,7 @@ function tryBuildContextAwareResponse(params: {
         chuka: 'चुका',
         leti: 'लेता',
         thaharti: 'ठहरता है',
+        deti: 'देता',
       }
     : {
         looks: 'देखती है',
@@ -2085,6 +2134,7 @@ function tryBuildContextAwareResponse(params: {
         chuka: 'चुकी',
         leti: 'लेती',
         thaharti: 'ठहरती है',
+        deti: 'देती',
       };
 
   // 1. Profanity / Gaali / Hostile dismissal — sharp, zero smiling, reacts directly to the disrespect
@@ -2316,6 +2366,270 @@ function tryBuildContextAwareResponse(params: {
     ]);
   }
 
+  // 4b. Pushing away ("Door hato", "Peeche hato", "Back off")
+  if (/\b(?:door\s*hat[eo]?|peeche\s*hat[eo]?|door\s*raho|back\s*off|stay\s*away|get\s*away)\b|दूर\s*हट/i.test(msgLower)) {
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `तुम्हारा लहज़ा सुनकर ${leadName} एक पल के लिए ठिठक ${vHi.chala === 'चला' ? 'जाता' : 'जाती'} है, चेहरे पर हल्की चोट और सख़्ती दोनों हैं।`,
+          dialogue: `ठीक है, पीछे हट ${vHi.rahi} हूँ—पर मुझे दूर हटा देने से जो सच है वह बदल नहीं जाएगा।`,
+        },
+      ]);
+    }
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName} freezes for a second, ${pEn.pos} shoulders stiffening before taking a slow step back.`,
+          dialogue: `Fine, I'll step back—but pushing me away won't make what happened disappear.`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `Tumhara lehza sun kar ${leadName} ek kadam peeche hat ${pHinglish.jaati} hai, chehre par halki narazgi aur sakhti saaf hai.`,
+        dialogue: hasHighObsession
+          ? `Mujhe door hataane ki koshish mat karo—jitna peeche dhakeloge, main utni hi qareeb milungi.`
+          : `Theek hai, peeche hat ${pHinglish.rahi} hoon... par aise door bhaag kar kuch bhi sulajhne wala nahi hai.`,
+      },
+    ]);
+  }
+
+  // 4c. Asking where the character is going ("Kahan ja rahi ho?", "Where are you going?")
+  if (/\b(?:kahan\s*ja\s*rah[aei]?|kidhar\s*ja\s*rah[aei]?|where\s*are\s*you\s*going)\b|कहाँ\s*जा\s*रह/i.test(msgLower)) {
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `${leadName} दरवाज़े की तरफ़ देखते-देखते रुककर वापस तुम्हारी तरफ़ ${vHi.looks}।`,
+          dialogue: `कहीं नहीं जा ${vHi.rahi}—यहीं ${safeScene} में हूँ। बस थोड़ी सी ताज़ा हवा लेने की सोच ${vHi.rahi} थी, तुम क्यों पूछ रहे हो?`,
+        },
+      ]);
+    }
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName} pauses mid-step and glances back at you inside ${safeScene}.`,
+          dialogue: `I'm not going anywhere—I'm right here. Why, did you think I'd walk out without finishing this?`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `${leadName} chalte-chalte ruk ${pHinglish.jaati} hai aur mud kar seedhe tumhari taraf ${pHinglish.looks}.`,
+        dialogue: hasHighObsession
+          ? `Tumhe lagta hai main tumhe chhod kar kahin jaungi? Yahin ${safeScene} mein hoon—aur kahin nahi ja ${pHinglish.rahi}.`
+          : `Kahin nahi ja ${pHinglish.rahi}, bas yahin ${safeScene} mein ruki hoon. Kya hua, rokna chahte ho kya?`,
+      },
+    ]);
+  }
+
+  // 4d. Physical closeness cue ("Paas aao na", "Mere paas baitho", "Come closer")
+  if (/\b(?:paas\s*aao|pass\s*aao|qareeb\s*aao|kareeb\s*aao|paas\s*baitho|come\s*closer|sit\s*with\s*me)\b|पास\s*आओ|क़रीब\s*आओ/i.test(msgLower) && !/\bkiss\b/i.test(msgLower)) {
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `तुम्हारी बात सुनकर ${leadName} धीरे से क़दम बढ़ाकर तुम्हारे पास आ ${vHi.chala === 'चला' ? 'जाता' : 'जाती'} है।`,
+          dialogue: hasHighRomance
+            ? `लो, आ ${vHi.chala} पास... अब बताओ इतनी बेचैनी से क्यों बुला रहे थे?`
+            : `पास तो आ ${vHi.rahi} हूँ, पर इतनी नज़दीकी के बाद भी मुझे पूरा सच चाहिए तुमसे।`,
+        },
+      ]);
+    }
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName} hesitates only a fraction of a second before closing the distance between you.`,
+          dialogue: hasHighRomance
+            ? `I'm right here beside you now... don't hold back what you wanted to say.`
+            : `Okay, I'm closer—now stop stalling and talk to me honestly.`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `Tumhari baat sun kar ${leadName} ek gehri saans ${pHinglish.leti} hai aur dheere se chal kar bilkul tumhare paas aa ${pHinglish.jaati} hai.`,
+        dialogue: hasHighRomance
+          ? `Lo, aa ${pHinglish.gayi} tumhare paas... ab koi doori nahi, kaho kya kehna chahte the?`
+          : hasHighObsession
+          ? `Yeh toh main khud hi chahti thi... ab itne paas aane ke baad nazar mat churaana.`
+          : `Paas toh aa ${pHinglish.rahi} hoon, par aankhon mein dekh kar seedhe batao—dil mein kya hai tumhare?`,
+      },
+    ]);
+  }
+
+  // 4e. Asking about past event ("Kal raat kya hua tha?", "What happened last night?")
+  if (/(?:kal\s*raat|pichhli\s*baar|kya\s*hua\s*tha|what\s*happened\s*(?:last\s*night|earlier|yesterday))/i.test(msgLower)) {
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `पिछली बात का ज़िक्र होते ही ${leadName} के चेहरे पर गंभीरता छा जाती है।`,
+          dialogue: actorInContext
+            ? `कल जो कुछ भी ${actorInContext} की वजह से हुआ, उसके बाद से माहौल ऐसे ही भारी है—पर मैं सच से मुँह नहीं मोड़ ${vHi.rahi}।`
+            : `जो कल हुआ वह कोई छोटी बात नहीं थी—इसलिए आज हर लफ़्ज़ सोच-समझ कर बोलना पड़ रहा है।`,
+        },
+      ]);
+    }
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `At the mention of what happened earlier, ${leadName}'s expression sobers immediately.`,
+          dialogue: actorInContext
+            ? `After everything with ${actorInContext}, you really expect us to act like nothing happened? Let's clear the air right now.`
+            : `What happened isn't something either of us can brush under the rug—that's why things still feel this tense.`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `Pichhli baat ka zikr sunte hi ${leadName} ek second chup ho ${pHinglish.jaati} hai aur gaur se tumhe ${pHinglish.looks}.`,
+        dialogue: actorInContext
+          ? `Kal ${actorInContext} ke saath jo scene hua tha, uske baad se hi saara tension bana hua hai—ab batao tumhara irada kya hai?`
+          : `Kal raat jo hua woh itni chhoti baat nahi thi ki subah hote hi bhula diya jaaye. Sach bolna hai toh abhi bolo.`,
+      },
+    ]);
+  }
+
+  // 4f. Everyday human needs: Hunger vs Sleep vs Water
+  if (/\b(?:bhook|hungry)\b|भूख/i.test(msgLower)) {
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName}'s stern expression eases slightly at your sudden confession.`,
+          dialogue: `If you're actually hungry, stop sitting there—let's grab something to eat first before talking more.`,
+        },
+      ]);
+    }
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `${leadName} थोड़ी नर्म पड़ती है और तुम्हारी तरफ़ ${vHi.looks}।`,
+          dialogue: `भूख लगी है तो पहले कुछ खा लो—खाली पेट बहस करने का कोई फ़ायदा नहीं। बताओ क्या मँगवाऊँ?`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `${leadName} thoda sa ruk kar halki narmi se tumhari taraf ${pHinglish.looks}.`,
+        dialogue: `Bhook lagi hai toh pehle kuch kha lo na! Khaali pet aise baatein karne se kya fayda—chalo kuch order karein ya kitchen se le aayein?`,
+      },
+    ]);
+  }
+
+  if (/\b(?:neend|sleep|sleepy|tired|thak|sona)\b|नींद|थक/i.test(msgLower) && !/\b(?:mere\s*room|soyi|soya)\b/i.test(msgLower)) {
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName} softens ${pEn.pos} voice, noticing how exhausted you look.`,
+          dialogue: `You look worn out. Lie down and get some rest for a bit—we can finish talking once you're awake.`,
+        },
+      ]);
+    }
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `${leadName} तुम्हारे चेहरे की थकान देखकर अपनी आवाज़ धीमी कर ${vHi.leti} है।`,
+          dialogue: `बहुत थक गए हो तो थोड़ी देर आराम कर लो—नींद पूरी कर लो, हम बाक़ी बात बाद में भी कर लेंगे।`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `${leadName} tumhari thakaan samajh kar apni aawaz bilkul narm kar ${pHinglish.leti} hai.`,
+        dialogue: `Bahut neend aa rahi hai toh thodi der let kar aaram kar lo na—main yahin hoon, baaki baat baad mein aaram se kar lenge.`,
+      },
+    ]);
+  }
+
+  if (/\b(?:paani|pani|water|pyaas|thirsty)\b|पानी|प्यास/i.test(msgLower)) {
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName} nods briefly and reaches toward the table pitcher in ${safeScene}.`,
+          dialogue: `Sure, give me two seconds—here's a glass of water. Drink slowly.`,
+        },
+      ]);
+    }
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `${leadName} सिर हिलाकर पास रखे जग से पानी का गिलास भरकर तुम्हारी ओर बढ़ा ${vHi.deti} है।`,
+          dialogue: `यह लो पानी—आराम से पी लो, इतनी जल्दी किस बात की है।`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `${leadName} ek second bina kuch bole paas rakhe jug se paani ka glass bhar kar tumhari taraf ${pHinglish.looks}.`,
+        dialogue: `Haan bilkul, yeh lo paani—pehle aaram se pee lo, phir aage baat karte hain.`,
+      },
+    ]);
+  }
+
+  // 4g. Mood checks, "why aren't you listening?", and plain "tell the truth"
+  if (/\b(?:mood\s*kharab|mood\s*off|mood\s*theek|mood\s*thik|upset\s*ho)\b/i.test(msgLower)) {
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName} lets out a quiet sigh and glances away for half a beat.`,
+          dialogue: `I'm not sulking for no reason—it's just hard to stay relaxed with everything still unresolved between us.`,
+        },
+      ]);
+    }
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `${leadName} हल्की सी साँस छोड़कर सीधे तुम्हारी आँखों में ${vHi.looks}।`,
+          dialogue: `मेरा मूड बिना वजह ख़राब नहीं है—जब इतनी बातें अनसुलझी हों, तो इंसान कैसे शांत रहे?`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `${leadName} ek halki si saans chhod kar seedhe tumhari aankhon mein ${pHinglish.looks}.`,
+        dialogue: hasHighRomance
+          ? `Tum paas ho toh mood kharab kaise reh ${pHinglish.sakti}... bas thodi si tension thi dimaag mein.`
+          : `Mera mood bina baat ke kharab nahi hai—jab itni tension chal rahi ho toh koi aise hi normal kaise rahe?`,
+      },
+    ]);
+  }
+
+  if (/\b(?:baat\s*kyun\s*nahi\s*sun|kyun\s*nahi\s*sun|nahi\s*sunti|nahi\s*sunte|not\s*listening)\b/i.test(msgLower)) {
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName} stops everything else and turns squarely toward you.`,
+          dialogue: `I am listening—every single word. Stop trailing off halfway and just tell me plainly.`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `${leadName} apni saari baatein rok kar seedhe tumhari taraf ${pHinglish.turns}.`,
+        dialogue: `Sun toh ${pHinglish.rahi} hoon tumhari har baat! Par jab tum khud ghumaa-phiraa kar bolte ho toh main kya samjhoon? Chalo bolo, poori dhyan se sun ${pHinglish.rahi} hoon.`,
+      },
+    ]);
+  }
+
+  if (/^(?:sach\s*(?:bolo|batao|bata\s*do)\s*(?:abhi|yaar|na|plz|please)?|tell\s*me\s*the\s*truth)[.! ]*$/i.test(trimmed)) {
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName} meets your eyes cleanly without looking away.`,
+          dialogue: hasWarmTrust
+            ? `I'm telling you the truth—there's nothing left I'm hiding from you now.`
+            : `If you want the honest truth, stop dodging my questions and I'll lay everything out.`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `${leadName} bina nazar churaaye bilkul saaf aur seedhe andaaz mein tumhe ${pHinglish.looks}.`,
+        dialogue: hasWarmTrust
+          ? `Sach hi bol ${pHinglish.rahi} hoon—ab tumhare aur mere beech koi chhupaane wali baat nahi bachi hai.`
+          : `Sach sunne ki himmat hai toh suno—main kisi se darr kar kuch nahi chhupa ${pHinglish.rahi}, bas sahi waqt ka intezaar tha.`,
+      },
+    ]);
+  }
+
   // 5. Short contextual probes anchored to what the character JUST said in recentMessages ("Kyun?", "Kaun?", "Kya matlab?", "Thik", "Haan", "Ok")
   if (lastStoryDialogue) {
     const isShortWho = /^(?:kaun|kon|who|kisne|kisko|किसने|कौन)[?!. ]*$/i.test(trimmed);
@@ -2537,7 +2851,15 @@ export function generateFallbackStoryTurn(params: {
     !isYoursCompanion && cast.length > 1
       ? cast.slice(1).find((c) => {
           const first = (c.name || '').trim().split(/\s+/)[0]?.toLowerCase();
-          return first && first.length >= 2 && new RegExp(`\\b${first}\\b`, 'i').test(msgLower);
+          if (!first || first.length < 2) return false;
+          const directlyPrompted =
+            new RegExp(`^\\s*${first}\\s*[,?!:]`, 'i').test(msgLower) &&
+            !new RegExp(`^\\s*${first}\\s+(?:ne|ko|ke|ki|ka|kahan|kyun|kya\\s+bol|kya\\s+kah)`, 'i').test(msgLower);
+          const askOrTalkTo = new RegExp(
+            `(?:\\b${first}\\s+se\\s+(?:puchho|poochho|bolo|kaho|baat)|\\b(?:ask|tell|talk\\s+to)\\s+${first}\\b)`,
+            'i'
+          ).test(msgLower);
+          return directlyPrompted || askOrTalkTo;
         })
       : undefined;
 
