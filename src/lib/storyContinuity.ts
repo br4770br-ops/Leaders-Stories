@@ -355,15 +355,86 @@ const STOPWORDS = new Set([
   'to', 'of', 'in', 'on', 'at', 'for', 'with', 'about', 'from', 'by', 'it', 'this', 'that',
   'you', 'your', 'yours', 'me', 'my', 'mine', 'we', 'our', 'they', 'their', 'he', 'she', 'him', 'her',
   'what', 'why', 'how', 'when', 'where', 'who', 'which', 'will', 'would', 'can', 'could', 'should',
-  'do', 'did', 'does', 'have', 'has', 'had', 'not', 'no', 'yes', 'ok', 'okay', 'haan', 'han', 'ha',
+  'do', 'did', 'does', 'have', 'has', 'had', 'not', 'no', 'yes', 'ok', 'okay', 'okk', 'haan', 'han', 'ha',
   'nahi', 'na', 'main', 'mai', 'hum', 'tum', 'tumhe', 'tumhara', 'tumhari', 'aap', 'apna', 'apni',
   'kya', 'kyu', 'kyun', 'kyon', 'kaise', 'kaisi', 'kaisa', 'kab', 'kahan', 'kidhar', 'kaun', 'kon',
   'hai', 'hain', 'ho', 'hun', 'hoon', 'tha', 'thi', 'the', 'raha', 'rahi', 'rahe', 'kar', 'karo',
   'karna', 'karni', 'bhi', 'toh', 'to', 'hi', 'se', 'ko', 'ka', 'ki', 'ke', 'mein', 'me', 'par', 'pe',
   'ab', 'abhi', 'bas', 'aur', 'ya', 'ek', 'kuch', 'sab', 'bahut', 'thoda', 'zyada', 'batao', 'bata',
-  'bolo', 'bol', 'suno', 'chlo', 'chalo', 'chal', 'please', 'pls', 'just', 'like', 'know', 'want',
+  'bolo', 'bol', 'suno', 'sunno', 'chlo', 'chalo', 'chal', 'please', 'pls', 'just', 'like', 'know', 'want',
+  'thik', 'theek', 'acha', 'accha', 'achha', 'achhi', 'achhe', 'sahi', 'bilkul', 'zaroor', 'shukriya', 'thanks', 'thank',
+  'sorry', 'maaf', 'hata', 'hatao', 'hatt', 'hat', 'nikal', 'chhor', 'chhod', 'rehne', 'rakho', 'rakh',
+  'baat', 'baatein', 'matlab', 'pata', 'samajh', 'lagta', 'lagti', 'raho', 'rahna', 'dekh', 'dekho',
+  'yaar', 'bhai', 'bro', 'bhaiya', 'dost', 'oye', 'abe', 'abey', 'arre', 'arey', 'are', 'uff', 'hmm', 'hmmm',
+  'fine', 'good', 'nice', 'cool', 'well', 'yeah', 'yep', 'nope', 'sure', 'wait', 'listen', 'look', 'thing', 'things',
+  'something', 'nothing', 'everything', 'anything', 'really', 'actually', 'basically', 'honestly', 'maybe', 'probably',
+  'behenchod', 'bhenchod', 'behanchod', 'madarchod', 'madarchodh', 'chutiya', 'chutiye', 'bhosdike', 'bhosdi', 'bsdk',
+  'gandu', 'kamina', 'kamine', 'kaminey', 'kutta', 'kutte', 'kutti', 'saala', 'saale', 'sale', 'harami', 'haramkhor',
+  'lodu', 'laude', 'randi', 'chinal', 'fuck', 'fucking', 'fucked', 'shit', 'bitch', 'asshole', 'bastard', 'idiot', 'stupid', 'moron',
   'क्या', 'क्यों', 'कब', 'कैसे', 'कहाँ', 'कौन', 'तुम', 'मैं', 'हम', 'है', 'हैं', 'हो', 'हूँ', 'था', 'थी', 'और', 'पर', 'को', 'से', 'में', 'का', 'की', 'के', 'बताओ', 'बोलो', 'चलो', 'हाँ', 'नहीं',
+  'ठीक', 'अच्छा', 'बात', 'मतलब', 'पता', 'यार', 'भाई', 'हट', 'हटा', 'निकल', 'बहनचोद', 'मादरचोद', 'चूतिया', 'भोसड़ी', 'गांडू', 'कमीने', 'कुत्ती', 'साले',
 ]);
+
+const PROFANE_OR_ABUSE_RE =
+  /(?:\b(?:behenchod|bhenchod|behanchod|bc|madarchod|madarchodh|mc|chutiya|chutiye|bhosdike|bhosdi|bsdk|gandu|kamina|kamine|kaminey|kutti|kutte|saala|saale|harami|haramkhor|lodu|laude|randi|chinal|fuck|fucking|fucked|shit|bitch|asshole|bastard|dick|moron|loser|get\s*lost|piss\s*off|fuck\s*off)\b|(?:बहनचोद|मादरचोद|चूतिया|भोसड़ी|गांडू|कमीने|कमीना|कुत्ती|साले|हरामखोर))/i;
+
+const HOSTILE_DISMISSAL_RE =
+  /^(?:hatt?|hata|hatao|nikal|dafa\s*ho|bhaag|bhag|shut\s*up|get\s*out|go\s*away|leave\s*me\s*alone|हट|हटा|निकल|दफा\s*हो)\b/i;
+
+function isProfaneOrHostileMessage(msg: string): boolean {
+  if (PROFANE_OR_ABUSE_RE.test(msg)) return true;
+  if (HOSTILE_DISMISSAL_RE.test(msg) && !/(?:gussa|narazgi|tension|doori|problem|confusion)\s*(?:hata|hatao)/i.test(msg)) {
+    return true;
+  }
+  return false;
+}
+
+function resolveShortScenePlace(
+  rawScene: string | undefined,
+  storySetting: string | undefined,
+  language: LanguageCode
+): string {
+  const cleanRaw = (rawScene || storySetting || '').replace(/["“”]/g, '').replace(/\s+/g, ' ').trim();
+  const segment = (cleanRaw.split(/\s+[—-]\s+/)[0] || cleanRaw).trim();
+  const words = segment.split(/\s+/).filter(Boolean);
+  const looksLikeSentence =
+    words.length > 4 ||
+    segment.length > 36 ||
+    /[.!?]/.test(segment) ||
+    /\b(?:is|are|was|were|remains|leaving|exits|enters|filled|stands|sits|waits|looks|turns|after|before|while|when|alone|trembling|silence|darkness)\b/i.test(
+      segment
+    );
+
+  if (segment && !looksLikeSentence) {
+    return segment;
+  }
+
+  const combinedSource = `${rawScene || ''} ${storySetting || ''}`.toLowerCase();
+  const placeRules: { re: RegExp; hinglish: string; hindi: string; english: string }[] = [
+    { re: /\b(?:villa|mansion|bungalow|palace)\b/, hinglish: 'villa', hindi: 'विला', english: 'the villa' },
+    { re: /\b(?:bedroom|bed|room|kamra|kamre)\b/, hinglish: 'kamre', hindi: 'कमरे', english: 'the room' },
+    { re: /\blibrary\b/, hinglish: 'library', hindi: 'लाइब्रेरी', english: 'the library' },
+    { re: /\bstudio\b/, hinglish: 'studio', hindi: 'स्टूडियो', english: 'the studio' },
+    { re: /\b(?:office|cabin)\b/, hinglish: 'office', hindi: 'ऑफ़िस', english: 'the office' },
+    { re: /\b(?:hallway|corridor|passage)\b/, hinglish: 'corridor', hindi: 'गलियारे', english: 'the hallway' },
+    { re: /\b(?:terrace|rooftop|roof|balcony)\b/, hinglish: 'terrace', hindi: 'छत', english: 'the terrace' },
+    { re: /\b(?:canteen|cafe|coffee)\b/, hinglish: 'cafe', hindi: 'कैफ़े', english: 'the cafe' },
+    { re: /\b(?:campus|college|university|classroom|auditorium)\b/, hinglish: 'campus', hindi: 'कैंपस', english: 'the campus' },
+    { re: /\b(?:garden|park|lawn|courtyard)\b/, hinglish: 'garden', hindi: 'बग़ीचे', english: 'the garden' },
+    { re: /\b(?:hostel|dorm)\b/, hinglish: 'hostel', hindi: 'हॉस्टल', english: 'the hostel' },
+    { re: /\b(?:car|gaadi|vehicle)\b/, hinglish: 'gaadi', hindi: 'गाड़ी', english: 'the car' },
+    { re: /\b(?:house|home|apartment|flat|penthouse|ghar)\b/, hinglish: 'ghar', hindi: 'घर', english: 'the house' },
+  ];
+  for (const rule of placeRules) {
+    if (rule.re.test(combinedSource)) {
+      return rule[language] || rule.hinglish;
+    }
+  }
+
+  if (language === 'hindi') return 'इस जगह';
+  if (language === 'english') return 'this quiet space';
+  return 'iss jagah';
+}
 
 function extractFocusKeyword(userMessage: string): string {
   const cleaned = userMessage
@@ -415,8 +486,9 @@ function classifyConversationalIntent(params: {
     return { category: 'conflict', intent: 'threat' };
   }
 
-  // 2. Hostility / argument / insults
+  // 2. Hostility / profanity / argument / insults
   if (
+    isProfaneOrHostileMessage(msg) ||
     /(\b(?:fight|shut\s*up|hate|leave|dare|warning|stop|threat|angry|gussa|challenge|lie|jhooth|jhoot|betray|dafa|nikal|bhag|bhaag|bakwas|tameez|badtameez|bewakoof|pagal|ghatiya|kamina|kamine|harami|saale|idiot|stupid|fool|nonsense|chup|nafrat|jhagda|rude)\b|गुस्सा|नफरत|चुप|बकवास|निकल|दफा|🤬|😡)/i.test(
       msg
     )
@@ -625,16 +697,18 @@ function pickMeterAdjustment(
     intent === 'threat' ||
     intent === 'conflict' ||
     category === 'conflict' ||
+    isProfaneOrHostileMessage(lower) ||
     /(hate|shut up|stupid|lie|leave|threat|idiot|gussa|ignore|dafa|marunga|maarunga)/i.test(lower);
   const positiveCue =
-    intent === 'apology' ||
-    intent === 'affection' ||
-    intent === 'hangout' ||
-    intent === 'praise_compliment' ||
-    intent === 'sad_comfort' ||
-    /(sorry|thank|please|trust|love|pyaar|pyar|help|care|smile|promise|protect|respect|chlo|chalo|haan|ok|salam|namaste)/i.test(
-      lower
-    );
+    !isHostile &&
+    (intent === 'apology' ||
+      intent === 'affection' ||
+      intent === 'hangout' ||
+      intent === 'praise_compliment' ||
+      intent === 'sad_comfort' ||
+      /(sorry|thank|please|trust|love|pyaar|pyar|help|care|smile|promise|protect|respect|chlo|chalo|haan|ok|salam|namaste)/i.test(
+        lower
+      ));
 
   const changes: { id: string; delta: number; reason?: string }[] = [];
   for (const m of meters.slice(0, 2)) {
@@ -753,9 +827,12 @@ interface SynthContext {
   category: FallbackSceneCategory;
   hasWarmTrust: boolean;
   hasHighRomance: boolean;
+  hasHighObsession: boolean;
+  isProfane: boolean;
   focusKeyword: string;
   questionFocus: 'who' | 'where' | 'when' | 'why' | 'how' | 'what' | null;
   memoryHook: string;
+  memoryActor: string;
   seedIndex: number;
   sceneIndex: number;
   recentStoryCount: number;
@@ -785,15 +862,17 @@ function synthesizeUniqueFallbackTemplate(
     category,
     hasWarmTrust,
     hasHighRomance,
+    hasHighObsession,
+    isProfane,
     focusKeyword,
-    questionFocus,
     memoryHook,
+    memoryActor,
     seedIndex,
     sceneIndex,
     recentStoryCount,
   } = ctx;
 
-  const isSevere = intent === 'threat' || intent === 'conflict';
+  const isSevere = intent === 'threat' || intent === 'conflict' || isProfane;
   const stepNum = Math.max(1, sceneIndex + recentStoryCount + 1);
 
   if (language === 'hindi') {
@@ -845,94 +924,112 @@ function synthesizeUniqueFallbackTemplate(
 
     const openers = [
       `${baseScene} के शांत कोने में ${leadName} थोड़ा पास आकर सीधे तुम्हारी तरफ़ ${v.looks}।`,
-      `पल भर की ख़ामोशी के बीच ${leadFirst} अपनी नज़रें झुकाकर फिर शांत भाव से ${v.turns}।`,
+      `पल भर की ख़ामोशी के बीच ${leadFirst} अपनी नज़रें उठाकर शांत भाव से ${v.turns}।`,
       `आस-पास की हल्की चहल-पहल के बीच ${leadName} अपना ध्यान पूरी तरह तुम्हारी बात पर टिका ${v.deti} है।`,
-      `${safeScene} की धीमी रोशनी में ${leadFirst} के चेहरे का भाव थोड़ा और नरम सा हो जाता है।`,
-      `${leadName} अपने नोट्स सँभालते हुए कुछ सेकंड रुक कर बात को मन में ${v.tolti} है।`,
+      `${safeScene} की धीमी रोशनी में ${leadFirst} के चेहरे का भाव थोड़ा बदल जाता है।`,
+      `${leadName} कुछ सेकंड रुक कर तुम्हारी बात के मायने मन में ${v.tolti} है।`,
       `हवा के हल्के झोंके के साथ ${leadFirst} सँभलकर ${v.khadi} ${v.hoti} है और गहरी साँस ${v.leti} है।`,
       `${baseScene} के दरवाज़े की तरफ़ एक निगाह डालकर ${leadName} फिर तुमसे मुखातिब ${v.hoti} है।`,
       `समय जैसे एक पल को थम जाता है जब ${leadFirst} सीधे तुम्हारे चेहरे के भाव ${v.padhti} है।`,
-      `${leadName} बिना किसी हड़बड़ी के सोचकर अपनी बात कहने का मन ${v.banati} है—${leadFirst} अपनी आवाज़ धीमी ${v.karti} है।`,
+      `${leadName} बिना किसी हड़बड़ी के अपनी बात कहने का मन ${v.banati} है और आवाज़ धीमी ${v.karti} है।`,
       `${safeScene} में कदमों की आहट हल्की पड़ती है और ${leadFirst} पूरी गंभीरता से आगे ${v.moves}।`,
       `${baseScene} के कोने में कुछ देर रुककर ${leadFirst} फिर से तुम्हारी तरफ़ ${v.looks}।`,
     ];
 
     const middles = isSevere
       ? [
-          `उसकी आवाज़ में साफ़ चेतावनी झलकती है।`,
+          `उसकी आवाज़ में साफ़ चेतावनी और ठंडी सख़्ती झलकती है।`,
           `तनाव के बावजूद वह अपनी जगह से एक इंच भी पीछे नहीं ${v.hatti}।`,
-          `आस-पास मौजूद लोग भी एक पल को ठिठक जाते हैं।`,
-          `उसके चेहरे की सख़्ती बता रही है कि अब मज़ाक़ की गुंजाइश नहीं।`,
-          `दोनों के बीच का सन्नाटा अब भारी महसूस होने लगा है।`,
+          `उसके चेहरे की सख़्ती बता रही है कि बदतमीज़ी या धमकी की कोई गुंजाइश नहीं।`,
+          `दोनों के बीच का सन्नाटा अब बेहद भारी महसूस होने लगा है।`,
+          `वह बिना पलक झपकाए सीधे तुम्हारे अगले शब्द का इंतज़ार कर ${v.rahi} है।`,
+        ]
+      : hasHighObsession
+      ? [
+          `उसकी आँखों में हल्की बेचैनी और गहरी ज़िद एक साथ चमकती दिखती है।`,
+          `जैसे वह तुम्हारे हर एक भाव को बड़ी बारीकी से पढ़ ${v.rahi} हो।`,
+          memoryActor ? `${memoryActor} से जुड़ी पुरानी बात का असर अब भी दोनों के बीच मौजूद है।` : `आस-पास की ख़ामोशी में उसकी मौजूदगी पहले से कहीं ज़्यादा भारी महसूस होती है।`,
+          `वह दूरी बढ़ाने के बजाय हल्का सा और क़रीब आकर ठहर ${v.hoti} है।`,
+          `उसका लहजा शांत ज़रूर है, पर उसके पीछे छिपा जुनून साफ़ झलकता है।`,
         ]
       : [
-          memoryHook ? `पुरानी बात (${memoryHook}) अभी भी दोनों के बीच कहीं मौजूद है।` : `दोनों के बीच अनकही बातें अब धीरे-धीरे साफ़ होने लगी हैं।`,
-          secondFirst ? `पास खड़े ${secondFirst} की मौजूदगी से बातचीत में नया मोड़ जुड़ता है।` : `उसके लहजे में पहले से ज़्यादा अपनापन नज़र आता है।`,
-          hasWarmTrust ? `आँखों में पहले जैसा संकोच अब गहरे भरोसे में बदलता दिखता है।` : `हर शब्द में एक सधी हुई ईमानदारी बनी हुई है।`,
-          `माहौल में एक अजीब सा सुकून और सच्चाई महसूस हो रही है।`,
-          `लगता है आज की यह बातचीत दिल के बहुत क़रीब जाने वाली है।`,
+          memoryActor ? `${memoryActor} से जुड़ी पिछली बात का असर अब भी माहौल में महसूस हो रहा है।` : `दोनों के बीच अनकही बातें अब धीरे-धीरे साफ़ होने लगी हैं।`,
+          secondFirst ? `पास खड़े ${secondFirst} की मौजूदगी से बातचीत में नया मोड़ जुड़ता है।` : `उसके लहजे में पहले से ज़्यादा साफ़गोई नज़र आती है।`,
+          hasWarmTrust ? `आँखों में पहले जैसा संकोच अब गहरे भरोसे में बदलता दिखता है।` : `हर शब्द में एक सधी हुई सतर्कता बनी हुई है।`,
+          `माहौल में एक गहरी खामोशी और सच्चाई महसूस हो रही है।`,
           `वह तुम्हारी बात बेहद ध्यान और नर्मी से सुन ${v.rahi} है।`,
           `पल भर को दोनों के बीच सब कुछ थम सा जाता है।`,
         ];
 
-    const topicPrefix = focusKeyword
-      ? `अरे, ${focusKeyword} को लेकर—`
-      : questionFocus === 'where'
-      ? `यहाँ ${baseScene} में ही सही लगता है—`
-      : questionFocus === 'when'
-      ? `सही वक़्त पर सब अपने आप ठीक हो जाता है—`
-      : questionFocus === 'who'
-      ? `${leadFirst} ख़ुद तुम्हारे सामने ${v.khadi} है, फिर कैसा संकोच—`
-      : questionFocus === 'why'
-      ? `इसकी वजह उतनी सीधी नहीं जितनी लगती है—`
-      : '';
-
     const replies = isSevere
       ? [
-          `${topicPrefix}आवाज़ नीची रखो और सीधे मुद्दे पर बात करो।`,
-          `धमकी या गुस्से से न तो पहले कोई हल निकला था, न आज निकलेगा।`,
-          `अगर बात बिगाड़नी नहीं है, तो एक पल शांत रहकर मेरी बात सुनो।`,
-          `हद पार करने की ज़रूरत नहीं—साफ़ बोलो तुम्हारी असल शिकायत क्या है।`,
-          `ग़ुस्सा दिखाकर तुम सच से ध्यान नहीं भटका सकते।`,
-          `चुप रहने या धमकाने के बजाय साफ़ शब्दों में जवाब दो।`,
+          `ज़बान सँभाल कर बात करो—बदतमीज़ी या धमकी यहाँ बिल्कुल नहीं चलेगी।`,
+          `ग़ुस्से और गाली-गलौज से न पहले कोई हल निकला था, न आज निकलेगा।`,
+          `अगर बात बिगाड़नी नहीं है, तो तमीज़ से अपनी असली शिकायत रखो।`,
+          `हद पार करने की ज़रूरत नहीं—साफ़ बोलो तुम्हारी असल दिक्कत क्या है।`,
+          `इस तरह बात करोगे तो मैं एक पल भी यहाँ सुनने को नहीं रुकने ${v.khadi === 'खड़ा' ? 'वाला' : 'वाली'}।`,
+          `चुप रहने या बदतमीज़ी करने के बजाय शांत होकर जवाब दो।`,
+        ]
+      : hasHighObsession
+      ? [
+          `तुम क्या सोचते हो—मुझसे नज़रें बचाकर तुम इस तरह बात टाल पाओगे?`,
+          `मैंने कहा न, जो कुछ भी हो रहा है, वह अब सिर्फ़ हम दोनों के बीच ही रहेगा।`,
+          `इतनी घबराहट किस बात की है? मेरी निगाहों से बचने की कोशिश मत करो।`,
+          `जो सच तुम छुपाने की कोशिश कर रहे हो, उसका हर हिस्सा मुझे पहले से पता है।`,
+          `मुझे अधूरे जवाब पसंद नहीं... पास रहकर सीधे बताओ क्या चल रहा है।`,
+          `तुम्हारी हर हरकत पर मेरी नज़र रहती है, यह बात इतनी जल्दी भूल गए क्या?`,
+          `कहीं जाने की बात भी मत सोचना—जब तक पूरी बात न हो जाए, कोई हिलने वाला नहीं।`,
         ]
       : hasHighRomance
       ? [
-          `${topicPrefix}सच कहूँ तो अब बस इतना ${v.chahti} हूँ कि तुम बिना किसी झिझक के मेरे क़रीब रहो।`,
-          `${topicPrefix}जब तुम इतनी अपनायत से बात करते हो न, तो सारा तनाव पल भर में गायब हो जाता है।`,
-          `${topicPrefix}दिल की बात सुनोगे? बस तुम्हारे साथ यह पल चैन से जीना ${v.chahti} हूँ।`,
-          `${topicPrefix}तुम्हारे सामने अब किसी बनावट की ज़रूरत महसूस ही नहीं होती मुझे।`,
-          `${topicPrefix}इतनी दूर आने के बाद अब तुमसे कुछ भी छिपाने का मन नहीं करता।`,
-          `${topicPrefix}बस यही ${v.chahti} हूँ कि जैसे आज पास हो, वैसे ही हमेशा साथ रहो।`,
-          `${topicPrefix}तुम्हारी आँखों में देखकर लगता है जैसे हर अनकहा सवाल ख़ुद ही सुलझ गया हो।`,
-          `${topicPrefix}तुम मुस्कुरा कर पूछते हो न, तो कुछ भी छुपाना नामुमकिन सा लगता है।`,
-          `${topicPrefix}आज सच में दिल बहुत हल्का लग रहा है... बस तुम्हारी वजह से।`,
+          `सच कहूँ तो अब बस इतना ${v.chahti} हूँ कि तुम बिना किसी झिझक के मेरे क़रीब रहो।`,
+          `जब तुम इतनी अपनायत से बात करते हो न, तो सारा तनाव पल भर में गायब हो जाता है।`,
+          `दिल की बात सुनोगे? बस तुम्हारे साथ यह पल चैन से जीना ${v.chahti} हूँ।`,
+          `तुम्हारे सामने अब किसी बनावट की ज़रूरत महसूस ही नहीं होती मुझे।`,
+          `इतनी दूर आने के बाद अब तुमसे कुछ भी छिपाने का मन नहीं करता।`,
+          `बस यही ${v.chahti} हूँ कि जैसे आज पास हो, वैसे ही हमेशा साथ रहो।`,
+          `तुम्हारी आँखों में देखकर लगता है जैसे हर अनकहा सवाल ख़ुद ही सुलझ गया हो।`,
+          `तुम मुस्कुरा कर पूछते हो न, तो कुछ भी छुपाना नामुमकिन सा लगता है।`,
+          `आज सच में दिल बहुत हल्का लग रहा है... बस तुम्हारी वजह से।`,
         ]
       : hasWarmTrust
       ? [
-          `${topicPrefix}अब कम से कम मैं तुम पर पहले से ज़्यादा भरोसा कर पा ${v.rahi} हूँ।`,
-          `${topicPrefix}जब तुम इतनी सादगी से बात रखते हो, तो सुनने का मन ख़ुद करता है।`,
-          `${topicPrefix}चलो इस बार बिना किसी शक के एक साथ आगे बढ़ते हैं।`,
-          `${topicPrefix}मुझे लगा नहीं था तुम मेरी बात को इतनी गहराई से समझोगे।`,
-          `${topicPrefix}जो बात अधूरी छूट गई थी, आज उसे यहीं दिल से साफ़ कर लेना बेहतर है।`,
-          `${topicPrefix}मैं ${v.chahti} हूँ हम दोनों एक ही तरफ़ खड़े होकर इसे सँभालें।`,
-          `${topicPrefix}इतनी देर बाद ही सही, पर बात अब सही दिशा में जा रही है।`,
-          `${topicPrefix}तुम्हारे साथ होने से इस उलझन का बोझ थोड़ा हल्का लगता है।`,
-          `${topicPrefix}आज पहली बार लग रहा है कि हम दोनों बिना झिझक बात कर सकते हैं।`,
+          `अब कम से कम मैं तुम पर पहले से ज़्यादा भरोसा कर पा ${v.rahi} हूँ।`,
+          `जब तुम इतनी सादगी से बात रखते हो, तो सुनने का मन ख़ुद करता है।`,
+          `चलो इस बार बिना किसी शक के एक साथ आगे बढ़ते हैं।`,
+          `मुझे लगा नहीं था तुम मेरी बात को इतनी गहराई से समझोगे।`,
+          `जो बात अधूरी छूट गई थी, आज उसे यहीं दिल से साफ़ कर लेना बेहतर है।`,
+          `मैं ${v.chahti} हूँ हम दोनों एक ही तरफ़ खड़े होकर इसे सँभालें।`,
+          `इतनी देर बाद ही सही, पर बात अब सही दिशा में जा रही है।`,
+          `तुम्हारे साथ होने से इस उलझन का बोझ थोड़ा हल्का लगता है।`,
+          `आज पहली बार लग रहा है कि हम दोनों बिना झिझक बात कर सकते हैं।`,
         ]
       : [
-          `${topicPrefix}बातें घुमाने से ज़्यादा बेहतर है कि तुम सीधे अपने इरादे बताओ।`,
-          `${topicPrefix}${roleShort} होने के नाते मैं हर फ़ैसला सोच-समझकर ही ${v.leti} हूँ।`,
-          `${topicPrefix}अधूरी बात पर भरोसा करके मैं कोई जोखिम नहीं उठा ${v.sakti}।`,
-          `${topicPrefix}तुम्हारा लहजा सुनकर लगता है तुम अभी भी कोई हिस्सा छिपा रहे हो।`,
-          `${topicPrefix}बात साफ़ रखो, तभी आगे साथ बढ़ना मुमकिन होगा।`,
-          `${topicPrefix}मैं सुन तो ${v.rahi} हूँ, पर यक़ीन दिलाना अभी भी बाकी है।`,
-          `${topicPrefix}फ़ैसला लेने से पहले मैं हर पहलू को समझ लेना ${v.chahti} हूँ।`,
-          `${topicPrefix}जल्दबाज़ी से ज़्यादा ज़रूरी है कि हमारी दिशा साफ़ रहे।`,
-          `${topicPrefix}सिर्फ़ शब्दों से नहीं, तुम्हारे अगले कदम से असली फ़र्क़ पड़ेगा।`,
+          `बातें घुमाने से ज़्यादा बेहतर है कि तुम सीधे अपने इरादे बताओ।`,
+          `${roleShort} होने के नाते मैं हर फ़ैसला सोच-समझकर ही ${v.leti} हूँ।`,
+          `अधूरी बात पर भरोसा करके मैं कोई जोखिम नहीं उठा ${v.sakti}।`,
+          `तुम्हारा लहजा सुनकर लगता है तुम अभी भी कोई हिस्सा छिपा रहे हो।`,
+          `बात साफ़ रखो, तभी आगे साथ बढ़ना मुमकिन होगा।`,
+          `मैं सुन तो ${v.rahi} हूँ, पर यक़ीन दिलाना अभी भी बाकी है।`,
+          `फ़ैसला लेने से पहले मैं हर पहलू को समझ लेना ${v.chahti} हूँ।`,
+          `जल्दबाज़ी से ज़्यादा ज़रूरी है कि हमारी दिशा साफ़ रहे।`,
+          `सिर्फ़ शब्दों से नहीं, तुम्हारे अगले कदम से असली फ़र्क़ पड़ेगा।`,
         ];
 
-    const closings = hasHighRomance
+    const closings = isSevere
+      ? [
+          `तमीज़ में रहोगे तभी बात आगे बढ़ेगी।`,
+          `आगे से ऐसा लहजा बर्दाश्त नहीं किया जाएगा।`,
+          `शांत होकर बोलो, वरना यहीं ख़त्म समझो।`,
+        ]
+      : hasHighObsession
+      ? [
+          `बोलो—मुझसे क्या छिपाने की कोशिश है?`,
+          `मैं यहीं हूँ, और अब तुम्हें सुनना ही होगा।`,
+          `नज़रें मत चुराओ, सच बताओ।`,
+          `याद रखो, मैं आसानी से पीछे हटने ${v.khadi === 'खड़ा' ? 'वाला' : 'वाली'} नहीं।`,
+        ]
+      : hasHighRomance
       ? [
           `बस ऐसे ही पास रहना, कुछ और नहीं चाहिए।`,
           `अरे, इतना सोचो मत... थोड़ा मुस्कुरा भी दो।`,
@@ -944,10 +1041,10 @@ function synthesizeUniqueFallbackTemplate(
           `तुम्हारा हाथ थाम कर थोड़ा और वक़्त यहीं रुकने का मन है।`,
         ]
       : [
-          `चलो देखते हैं, आगे क्या होता है...`,
-          `बाक़ी तुम ख़ुद समझदार हो, इस बार कुछ अधूरा मत छोड़ना।`,
+          `अब बताओ, आगे क्या सोचा है तुमने?`,
+          `इस बार कुछ अधूरा मत छोड़ना, साफ़ बोलो।`,
           `क्या तुम सच में इसके लिए तैयार हो?`,
-          `मैं यहीं हूँ, आराम से बोलो।`,
+          `मैं यहीं हूँ, बिना घुमाए अपनी बात रखो।`,
           `थोड़ा और करीब आकर अपनी असली बात रखो।`,
           `चलो इसे आज यहीं सुलझा लेते हैं, ठीक है?`,
           `सच कहूँ तो अब मुझे भी पूरी बात सुननी है।`,
@@ -1061,11 +1158,19 @@ function synthesizeUniqueFallbackTemplate(
 
     const middles = isSevere
       ? [
-          `The edge in ${p.pos} tone leaves zero room for careless bluffing.`,
+          `The edge in ${p.pos} tone leaves zero room for careless disrespect.`,
           `Neither of you backs down as tension sharpens in the air.`,
-          `${p.sub === 'he' ? 'He' : 'She'} keeps a firm boundary between anger and clear respect.`,
-          `Anyone nearby can feel how close this moment is to boiling over.`,
+          `${p.sub === 'he' ? 'He' : 'She'} keeps a firm boundary between anger and basic respect.`,
+          `Anyone nearby can feel how close this moment is to snapping.`,
           `A cold stillness lingers while ${p.sub} waits for your next word.`,
+        ]
+      : hasHighObsession
+      ? [
+          `An unsettling stillness settles in ${p.pos} gaze, like ${p.sub} has been watching every detail.`,
+          `${p.sub === 'he' ? 'He' : 'She'} steps closer instead of away, refusing to lose sight of you.`,
+          memoryHook ? `What happened earlier (${memoryHook}) still hangs heavy over every breath.` : `There is an intense, possessive edge tucked right behind ${p.pos} calm tone.`,
+          `Nothing about the way ${p.sub} stares feels accidental.`,
+          `The air feels tighter the longer ${p.sub} refuses to blink.`,
         ]
       : [
           memoryHook ? `What happened earlier (${memoryHook}) still shapes every word between you.` : `Unspoken questions hang lightly in the air between the two of you.`,
@@ -1077,64 +1182,75 @@ function synthesizeUniqueFallbackTemplate(
           `Whatever happens next will quietly rewrite where the two of you stand.`,
         ];
 
-    const topicPrefix = focusKeyword
-      ? `Wait—about ${focusKeyword}, `
-      : questionFocus === 'where'
-      ? `Right here works for me—`
-      : questionFocus === 'when'
-      ? `When the moment feels right, `
-      : questionFocus === 'who'
-      ? `Hey, it's just me right here—`
-      : questionFocus === 'why'
-      ? `Honestly, it goes a little deeper than that—`
-      : '';
-
     const replies = isSevere
       ? [
-          `${topicPrefix}drop the hostility and tell me what actually set you off.`,
-          `Intimidation isn't going to rewrite what happened here.`,
-          `If you still want me in your corner, start by speaking with basic respect.`,
-          `Stop circling the argument and lay the real grievance on the table.`,
-          `Raising the stakes like that won't make me fold under pressure.`,
-          `Either talk plainly about what's wrong or step back until you're calm.`,
+          `Watch how you talk to me—disrespect or hostility isn't getting you anywhere.`,
+          `Swearing or lashing out isn't going to rewrite what happened here.`,
+          `If you still expect me to listen, drop the attitude and speak with basic respect.`,
+          `Stop throwing insults around and say what's actually bothering you.`,
+          `Talk to me like that one more time and I'm walking straight out.`,
+          `Either speak plainly about what's wrong or step back until you cool off.`,
+        ]
+      : hasHighObsession
+      ? [
+          `Did you really think pulling back or changing the subject would make me disappear?`,
+          `Everything between us stays right here—you don't get to brush me off like nobody.`,
+          `Why do you look so nervous whenever I step closer?`,
+          `I pay attention to every word and every silence you give me—remember that.`,
+          `Stop giving me half-answers when we both know you're hiding something.`,
+          `Look at me instead of looking for an exit.`,
+          `You keep pretending everything is fine, and it's getting harder to believe you.`,
         ]
       : hasHighRomance
       ? [
-          `${topicPrefix}honestly? I just like having you right here where I can actually talk to you.`,
-          `${topicPrefix}when you sound like that, half my stress disappears on its own.`,
-          `${topicPrefix}I'm done pretending I don't care—being close to you actually feels easy now.`,
-          `${topicPrefix}you have no idea how much lighter everything feels when you're actually honest with me.`,
-          `${topicPrefix}just stay right here with me for a minute... no games, no distance.`,
-          `${topicPrefix}every wall I used to put up feels pointless around you anymore.`,
-          `${topicPrefix}don't look at me like that or I'll end up saying way too much.`,
-          `${topicPrefix}you're really trying to make me smile right now, aren't you?`,
-          `${topicPrefix}being this real with you beats every guarded conversation we ever had.`,
+          `Honestly? I just like having you right here where I can actually talk to you.`,
+          `When you sound like that, half my stress disappears on its own.`,
+          `I'm done pretending I don't care—being close to you actually feels easy now.`,
+          `You have no idea how much lighter everything feels when you're actually honest with me.`,
+          `Just stay right here with me for a minute... no games, no distance.`,
+          `Every wall I used to put up feels pointless around you anymore.`,
+          `Don't look at me like that or I'll end up saying way too much.`,
+          `You're really trying to make me smile right now, aren't you?`,
+          `Being this real with you beats every guarded conversation we ever had.`,
         ]
       : hasWarmTrust
       ? [
-          `${topicPrefix}I actually trust you enough now to hear the full truth without flinching.`,
-          `${topicPrefix}talking openly like this makes it a lot easier for me to stay on your side.`,
-          `${topicPrefix}let's stop holding back and just talk normally about it.`,
-          `${topicPrefix}honestly, I didn't expect you to bring this up so gently.`,
-          `${topicPrefix}whatever doubts were lingering earlier, we can clear them up right now.`,
-          `${topicPrefix}I'm actually glad we're finally past guessing each other's mood.`,
-          `${topicPrefix}having you steady beside me changes how heavy this feels.`,
-          `${topicPrefix}we've come way too far past small talk to pretend nothing matters.`,
-          `${topicPrefix}I'm in your corner as long as we keep things real.`,
+          `I actually trust you enough now to hear the full truth without flinching.`,
+          `Talking openly like this makes it a lot easier for me to stay on your side.`,
+          `Let's stop holding back and just talk normally about it.`,
+          `Honestly, I didn't expect you to bring this up so gently.`,
+          `Whatever doubts were lingering earlier, we can clear them up right now.`,
+          `I'm actually glad we're finally past guessing each other's mood.`,
+          `Having you steady beside me changes how heavy this feels.`,
+          `We've come way too far past small talk to pretend nothing matters.`,
+          `I'm in your corner as long as we keep things real.`,
         ]
       : [
-          `${topicPrefix}give me something real rather than vague hints.`,
-          `${topicPrefix}as ${roleShort}, I can't just overlook what's still unsaid.`,
-          `${topicPrefix}you sound like you're testing my reaction instead of just telling me.`,
-          `${topicPrefix}give me the honest version first, then I'll meet you halfway.`,
-          `${topicPrefix}I'm listening—just don't leave the real part out.`,
-          `${topicPrefix}clarity right now saves both of us headaches later.`,
-          `${topicPrefix}circling around it only makes things weirder between us.`,
-          `${topicPrefix}I notice what you're dodging just as much as what you're saying.`,
-          `${topicPrefix}show me you actually mean it, not just with lines.`,
+          `Give me something real rather than vague hints.`,
+          `As ${roleShort}, I can't just overlook what's still unsaid.`,
+          `You sound like you're testing my reaction instead of just telling me.`,
+          `Give me the honest version first, then I'll meet you halfway.`,
+          `I'm listening—just don't leave the real part out.`,
+          `Clarity right now saves both of us headaches later.`,
+          `Circling around it only makes things weirder between us.`,
+          `I notice what you're dodging just as much as what you're saying.`,
+          `Show me you actually mean it, not just with lines.`,
         ];
 
-    const closings = hasHighRomance
+    const closings = isSevere
+      ? [
+          `Keep it respectful or we're done.`,
+          `Do not test my patience again.`,
+          `Cool off before speaking to me.`,
+        ]
+      : hasHighObsession
+      ? [
+          `Now answer me properly.`,
+          `I'm not going anywhere until I hear the truth.`,
+          `Stop dodging and look at me.`,
+          `You know I don't let things go that easily.`,
+        ]
+      : hasHighRomance
       ? [
           `Just stay close for a bit...`,
           `Seriously though, why'd you have to say that so sweetly?`,
@@ -1301,93 +1417,111 @@ function synthesizeUniqueFallbackTemplate(
     `${baseScene} ke ek shaant kone mein ${leadName} thoda paas aakar seedha tumhari taraf ${p.looks}.`,
     `Ek pal ki khamoshi ke baad ${leadFirst} apni nazar utha kar bilkul shaant andaaz mein ${p.turns}.`,
     `Aas-paas ke shor ke beech ${leadName} ab poora dhyaan sirf tumhari baat par ${p.lagati} hai.`,
-    `${safeScene} ki hawa mein ${leadFirst} ke chehre ke bhaav thode aur narm pad jaate hain.`,
-    `${leadName} apna phone ya notes ek taraf rakh kar kuch second soch mein ${p.doobti} hai.`,
+    `${safeScene} ke mahaul mein ${leadFirst} ke chehre ke bhaav thode badal jaate hain.`,
+    `${leadName} kuch second soch mein ${p.doobti} hai aur phir seedha tumhe ${p.looks}.`,
     `Halki si thandi hawa ke beech ${leadFirst} apni jagah sambhaal kar tumhari aankhon mein ${p.looks}.`,
     `${baseScene} ke raaste par ek nazar daal kar ${leadName} wapas tumhari taraf ${p.ghoomti} hai.`,
     `Waqt jaise ek second ko ruk sa jaata hai jab ${leadFirst} bina kuch kahe bas tumhe ${p.listens}.`,
     `Bina kisi jaldbazi ke ${leadName} thoda sa paas ${p.badhati} hai aur aawaz dheemi ${p.karti} hai.`,
     `${leadFirst} halka sa sar jhuka kar tumhare lehze ko samajhne ki koshish ${p.karti} hai.`,
-    `${baseScene} mein ab pehle jaisa shor nahi raha; ${leadName} bilkul aaram se tumhare saamne ${p.stands}.`,
+    `${baseScene} mein ab pehle jaisa shor nahi raha; ${leadName} bilkul seedhe tumhare saamne ${p.stands}.`,
     `Ek halki si saans chhod kar ${leadFirst} apni baat seedhe rakhne ka mann ${p.banati} hai.`,
   ];
 
   const middles = isSevere
     ? [
         `${p.her} lehze mein bilkul thandi sakhti aur warning saaf mehsoos hoti hai.`,
-        `Tanaav itna badh chuka hai ki ek galat lafz baat aur bigaad sakta hai.`,
-        `Aas-paas ka mahaul bilkul bhaari ho jaata hai aur koi peeche hatne ko tayyar nahi.`,
-        `${p.her} chehre par saaf dikhta hai ki ab kisi bahane ya badtameezi ki jagah nahi.`,
+        `Tanaav itna badh chuka hai ki ab kisi bhi badtameezi ki gunjaish nahi.`,
+        `Aas-paas ka mahaul bilkul bhaari ho jaata hai aur woh ek inch peeche nahi hatne ${p.kehti === 'kehta' ? 'wala' : 'wali'}.`,
+        `${p.her} chehre par saaf gussa aur thandak dikhti hai—ab koi bahana nahi chalega.`,
         `Kuch pal ka sannata dono ke beech aag mein ghee jaisa kaam karta hai.`,
       ]
+    : hasHighObsession
+    ? [
+        `${p.her} aankhon mein ek ajeeb si chamak aur gehri zidd saaf nazar aati hai.`,
+        `Jaise woh tumhari har saans aur har reaction ko note kar ${p.rahi} ho.`,
+        memoryActor ? `${memoryActor} se judi pichhli baat ka asar abhi bhi is pal mein saaf mehsoos ho raha hai.` : `Khaamoshi mein bhi ${p.her} maujoodgi pehle se kahin zyada intense lagti hai.`,
+        `Woh peeche hatne ke bajaye thoda aur qareeb aakar ruk jaati hai.`,
+        `Aawaz bhale dheemi ho, par usmein chhupa junoon saaf sunai deta hai.`,
+      ]
     : [
-        memoryHook ? `Peechhe jo hua (${memoryHook}), uska asar ab bhi is pal mein mehsoos ho raha hai.` : `Dono ke beech ab woh pehle jaisi jhijhak lagbhag khatam ho chuki hai.`,
-        secondFirst ? `Thodi door khade ${secondFirst} ki wajah se har lafz mein ek alag hi feel hai.` : `Ab har baat pehle se zyada natural aur personal lagne lagi hai.`,
+        memoryActor ? `${memoryActor} se judi pichhli baat ka asar ab bhi is pal mein mehsoos ho raha hai.` : `Dono ke beech ab woh pehle jaisi formal jhijhak lagbhag khatam ho chuki hai.`,
+        secondFirst ? `Thodi door khade ${secondFirst} ki wajah se har lafz mein ek alag hi feel hai.` : `Ab har baat pehle se zyada real aur personal lagne lagi hai.`,
         hasWarmTrust ? `Aankhon mein pehle jaisi doori ab gehre bharose aur apnapan mein badal rahi hai.` : `${roleShort} hone ke naate woh har baat ko dhyan se tol ${p.rahi} hai.`,
-        `Mahaul mein ek ajab sa sukun aur apnapan sa mehsoos hota hai.`,
-        `Chehre par halki si muskaan aur dil ki sachchai ek saath dikh rahi hai.`,
-        `Woh tumhari baat badi apnapan aur dhyaan se sun ${p.rahi} hai.`,
+        `Mahaul mein ek ajab sa sukun aur sachchai mehsoos hoti hai.`,
+        `Woh bina nazar hataye tumhari baat dhyan se sun ${p.rahi} hai.`,
         `Pal bhar ke liye aas-paas ki saari baatein peeche chhoot si jaati hain.`,
       ];
 
-  const topicPrefix = focusKeyword
-    ? `Arre, ${focusKeyword} ke baare mein—`
-    : questionFocus === 'where'
-    ? `Yahin ${baseScene} mein hi theek lag raha hai—`
-    : questionFocus === 'when'
-    ? `Sahi waqt par sab khud hi set ho jaata hai—`
-    : questionFocus === 'who'
-    ? `Tumhare saamne ${leadFirst} khud ${p.khadi} hai na—`
-    : questionFocus === 'why'
-    ? `Iske peeche ki baat itni simple nahi hai—`
-    : '';
-
   const replies = isSevere
     ? [
-        `${topicPrefix}lehza neeche rakho aur bina chillaye asli dikkat batao.`,
-        `Dhamki ya gusse se tum kabhi meri baat dabaa nahi paoge.`,
-        `Agar sach mein koi mudda suljhana hai toh tameez ke daayre mein reh kar baat karo.`,
-        `Bahut ho gaya natak—ab seedha bolo aakhir chahte kya ho.`,
-        `Aankhein dikha kar ya dhamki dekar tum kuch saabit nahi kar paoge.`,
-        `Pehle apna gussa thanda karo, warna yahin baat khatam samjho.`,
+        `Zabaan sambhal kar baat karo—yeh gaali-galauch aur badtameezi main bilkul bardasht nahi ${p.karungi}.`,
+        `Aise badtameezi ya gusse se tum kabhi mujhe dabaa nahi paoge.`,
+        `Agar sach mein koi baat karni hai toh pehle tameez se bolna seekho.`,
+        `Bahut ho gaya natak—bina gaali diye seedha bolo aakhir chahte kya ho.`,
+        `Ek lafz aur aisa nikala na, toh main ek second yahan nahi rukne ${p.khadi === 'khada' ? 'wala' : 'wali'}.`,
+        `Pehle apna lehza theek karo, warna yahin baat khatam samjho.`,
+      ]
+    : hasHighObsession
+    ? [
+        `Tumhe sach mein laga ki baat badal dene se main peeche hat ${p.paungi}?`,
+        `Maine pehle bhi kaha tha—tum mujhse kuch bhi chhupa nahi sakte, main sab notice ${p.karti} hoon.`,
+        `Itni ghabrahat kis baat ki hai? Meri aankhon se nazar mat churao.`,
+        `Jo chal raha hai woh sirf tumhare aur mere beech hai—ab kahin bhaagne ki koshish mat karna.`,
+        `Adhoore jawab mujhe pasand nahi... seedha bolo dimaag mein kya chal raha hai.`,
+        `Tum jitni door jaane ki sochoge, main utni hi jaldi tumhare saamne khadi milungi.`,
+        `Ab koi bahana nahi chalega—tumhe aaj poori baat batani hi padegi.`,
       ]
     : hasHighRomance
     ? [
-        `${topicPrefix}sach bataun toh ab bas itna ${p.chahti} hoon ki tum bina kisi doori ke mere paas raho.`,
-        `${topicPrefix}jab tum itne pyaar se baat karte ho na, mera saara mood khud hi theek ho jaata hai.`,
-        `${topicPrefix}dil ki baat sunoge? Bas tumhara saath aur yeh chhota sa sukoon ${p.chahti} hoon.`,
-        `${topicPrefix}itna sab hone ke baad bhi agar puchhna pade... mujhe sirf tum chahiye, aur kuch nahi.`,
-        `${topicPrefix}ab koi dikhawa ya formality rakhne ka mann nahi karta, bas tumhare saath aaram se rehna hai.`,
-        `${topicPrefix}${p.chahti} toh main bhi yehi hoon ki hum dono bina kisi uljhan ke bas saath rahein.`,
-        `${topicPrefix}tumhari baaton mein ab woh apnapan hai jo kahin aur milta hi nahi.`,
-        `${topicPrefix}aise pyaar se puchhoge toh main kuch bhi nahi chhupa ${p.paungi}...`,
-        `${topicPrefix}pehli baar dil itna halka aur safe feel kar raha hai, sach mein.`,
+        `Sach bataun toh ab bas itna ${p.chahti} hoon ki tum bina kisi doori ke mere paas raho.`,
+        `Jab tum itne pyaar se baat karte ho na, mera saara mood khud hi theek ho jaata hai.`,
+        `Dil ki baat sunoge? Bas tumhara saath aur yeh chhota sa sukoon ${p.chahti} hoon.`,
+        `Itna sab hone ke baad bhi agar puchhna pade... mujhe sirf tum chahiye, aur kuch nahi.`,
+        `Ab koi dikhawa ya formality rakhne ka mann nahi karta, bas tumhare saath aaram se rehna hai.`,
+        `${p.chahti} toh main bhi yehi hoon ki hum dono bina kisi uljhan ke bas saath rahein.`,
+        `Tumhari baaton mein ab woh apnapan hai jo kahin aur milta hi nahi.`,
+        `Aise pyaar se puchhoge toh main kuch bhi nahi chhupa ${p.paungi}...`,
+        `Pehli baar dil itna halka aur safe feel kar raha hai, sach mein.`,
       ]
     : hasWarmTrust
     ? [
-        `${topicPrefix}ab kam se kam main tumhare saamne dil ki baat rakhne mein utna ${p.hichkichati} nahi.`,
-        `${topicPrefix}jab tum itne saaf aur sachche tareeke se bolte ho toh saara gussa pighal jaata hai.`,
-        `${topicPrefix}chalo is baar bina kisi galatfehmi ke aaram se baat karte hain.`,
-        `${topicPrefix}sach kahoon toh maine socha nahi tha ki tum is baat ko itna samjhoge.`,
-        `${topicPrefix}jo bhi adhoora reh gaya tha, aaj yahin baith kar clear kar lete hain.`,
-        `${topicPrefix}mujh par bharosa rakho, main sach mein tumhari baat samajh ${p.rahi} hoon.`,
-        `${topicPrefix}itni der baad sahi, ab lag raha hai hum ek doosre ko sach mein samajhne lage hain.`,
-        `${topicPrefix}tumhare paas hone se yeh saari tension thodi kam lagne lagi hai.`,
-        `${topicPrefix}ab bina kisi jhijhak ke bol sakte ho kyunki main poori tarah sun ${p.rahi} hoon.`,
+        `Ab kam se kam main tumhare saamne dil ki baat rakhne mein utna ${p.hichkichati} nahi.`,
+        `Jab tum itne saaf aur sachche tareeke se bolte ho toh saara gussa pighal jaata hai.`,
+        `Chalo is baar bina kisi galatfehmi ke aaram se baat karte hain.`,
+        `Sach kahoon toh maine socha nahi tha ki tum is baat ko itna samjhoge.`,
+        `Jo bhi adhoora reh gaya tha, aaj yahin baith kar clear kar lete hain.`,
+        `Mujh par bharosa rakho, main sach mein tumhari baat samajh ${p.rahi} hoon.`,
+        `Itni der baad sahi, ab lag raha hai hum ek doosre ko sach mein samajhne lage hain.`,
+        `Tumhare paas hone se yeh saari tension thodi kam lagne lagi hai.`,
+        `Ab bina kisi jhijhak ke bol sakte ho kyunki main poori tarah sun ${p.rahi} hoon.`,
       ]
     : [
-        `${topicPrefix}baaton ko ghumaane se kuch nahi hoga, mujhe seedhe aur pakke irade chahiye.`,
-        `${topicPrefix}${roleShort} ke taur par main bina soche kisi bhi baat par haan nahi keh ${p.sakti}.`,
-        `${topicPrefix}lagta hai tum abhi bhi poori baat chhupa kar bas mera reaction dekh rahe ho.`,
-        `${topicPrefix}pehle apni taraf ki poori sachchai rakh do, phir main apna faisla ${p.sunaungi}.`,
-        `${topicPrefix}main har baat gaur se sun ${p.rahi} hoon, isliye kuch bhi adhoora mat chhodna.`,
-        `${topicPrefix}agar hum dono ko aage badhna hai toh abhi saari baat saaf honi zaroori hai.`,
-        `${topicPrefix}har baar baat taal kar tum bas confusion badha rahe ho.`,
-        `${topicPrefix}sirf haan-naa karne se kaam nahi chalega, thoda khul kar bolo.`,
-        `${topicPrefix}jab tak niyat saaf na ho, main agle kadam ke liye haan nahi kar ${p.sakti}.`,
+        `Baaton ko ghumaane se kuch nahi hoga, mujhe seedhe aur pakke irade chahiye.`,
+        `${roleShort} ke taur par main bina soche kisi bhi baat par haan nahi keh ${p.sakti}.`,
+        `Lagta hai tum abhi bhi poori baat chhupa kar bas mera reaction dekh rahe ho.`,
+        `Pehle apni taraf ki poori sachchai rakh do, phir main apna faisla ${p.sunaungi}.`,
+        `Main har baat gaur se sun ${p.rahi} hoon, isliye kuch bhi adhoora mat chhodna.`,
+        `Agar hum dono ko aage badhna hai toh abhi saari baat saaf honi zaroori hai.`,
+        `Har baar baat taal kar tum bas confusion badha rahe ho.`,
+        `Sirf haan-naa karne se kaam nahi chalega, thoda khul kar bolo.`,
+        `Jab tak niyat saaf na ho, main agle kadam ke liye haan nahi kar ${p.sakti}.`,
       ];
 
-  const closings = hasHighRomance
+  const closings = isSevere
+    ? [
+        `Apna lehza theek rakho warna baat yahin khatam hai.`,
+        `Aage se ek bhi ghatiya shabd mat bolna.`,
+        `Shant ho jao, tabhi baat hogi.`,
+      ]
+    : hasHighObsession
+    ? [
+        `Ab nazrein milao aur seedha jawab do.`,
+        `Main kahin nahi ja rahi—tum bhi kahin nahi ja sakte.`,
+        `Bolo, kya chhupane ki koshish hai?`,
+        `Mujhse jhooth bolne ka koi fayda nahi hoga.`,
+      ]
+    : hasHighRomance
     ? [
         `Bas aise hi paas raho na, achha lag raha hai.`,
         `Arre, itna kya soch rahe ho... thoda muskurao toh.`,
@@ -1399,14 +1533,14 @@ function synthesizeUniqueFallbackTemplate(
         `Ab tum bhi apni baat keh do bina sharmaaye.`,
       ]
     : [
-        `Chalo dekhte hain, aage kya hota hai...`,
+        `Ab batao, aage kya socha hai tumne?`,
         `Jo bhi hai, bilkul normal hokar batao.`,
         `Is baar kuch adhoora mat chhodna, theek hai?`,
-        `Main yahin hoon, aaram se bolo.`,
-        `Thoda bharosa rakho, sab theek ho jayega.`,
-        `Ab batao, yahan se aage kya plan hai?`,
-        `Agar kuch kehna chahte ho toh abhi bol do.`,
+        `Main yahin hoon, bina ghumaye bolo.`,
+        `Batao, yahan se aage kya plan hai?`,
+        `Agar kuch kehna chahte ho toh abhi saaf bol do.`,
         `Sach bataun toh mujhe bhi poori baat sunni hai.`,
+        `Itna socho mat, seedhe dil ki baat rakho.`,
       ];
 
   const sceneShifts = [
@@ -1537,6 +1671,8 @@ function buildLocalizedFallbackChoices(params: {
   isYoursCompanion?: boolean;
   isMaleLead?: boolean;
   hasHighRomance?: boolean;
+  hasHighObsession?: boolean;
+  isProfane?: boolean;
   sceneIndex: number;
   seedOffset: number;
 }): string[] {
@@ -1544,64 +1680,72 @@ function buildLocalizedFallbackChoices(params: {
     language,
     category,
     leadName,
-    secondaryName,
     isYoursCompanion,
     isMaleLead = false,
     hasHighRomance = false,
+    hasHighObsession = false,
+    isProfane = false,
     sceneIndex,
     seedOffset,
   } = params;
   const firstLead = leadName.split(/\s+/)[0] || leadName;
-  const firstSecond = secondaryName ? secondaryName.split(/\s+/)[0] || secondaryName : '';
   const pickIdx = sceneIndex + seedOffset;
 
   if (language === 'hindi') {
+    if (hasHighObsession && !isProfane) {
+      const thrillerPool = [
+        [`तुम मेरा पीछा क्यों कर ${isMaleLead ? 'रहे' : 'रही'} हो, ${firstLead}?`, `साफ़ बताओ, तुम मुझसे क्या चाहते हो?`],
+        [`यहाँ अकेले मेरे पीछे मत आओ, सीधा बोलो क्या बात है`, `तुम्हारे इरादे ठीक नहीं लग रहे मुझे`],
+        [`मैं तुमसे डरने वाला नहीं हूँ, जो कहना है अभी कहो`, `चुपचाप बाहर निकलो और सब साफ़ करो`],
+      ];
+      return thrillerPool[pickIdx % thrillerPool.length];
+    }
     const map: Record<FallbackSceneCategory, string[][]> = {
       interaction: [
-        [`सच बताओ ${firstLead}, दिल में क्या चल रहा है?`, `हल्की मुस्कान के साथ थोड़ा पास बैठो`],
+        [`सच बताओ ${firstLead}, दिल में क्या चल रहा है?`, `थोड़ा पास बैठो न, आज आराम से बात करते हैं`],
         [`मुझ पर भरोसा रखो, मैं यहीं हूँ तुम्हारे साथ`, `आज सिर्फ़ तुम्हारी बातें सुनने का मन है`],
-        [`आराम से बैठकर बात करते हैं न`, `बिना कुछ कहे थोड़ा करीब आकर सुनो`],
+        [`आराम से बैठकर बात करते हैं न`, `बताओ, आज दिन कैसा रहा तुम्हारा?`],
       ],
       emotional: [
         hasHighRomance
           ? [`तुम्हारे बिना कुछ भी अच्छा नहीं लगता अब`, `सच्ची बात बोलूँ? तुम बहुत ख़ास हो`]
           : [`दिल की बात साफ़ कहूँ, मेरी बात सुनो`, `सच बताओ ${firstLead}, अब क्या ${isMaleLead ? 'चाहते' : 'चाहती'} हो?`],
         [`जो भी हुआ, मैं अब हमेशा साथ हूँ`, `पुरानी गलतफ़हमी प्यार से दूर करते हैं`],
-        [`सॉरी, आगे से ऐसा कभी नहीं होगा`, `ख़ामोशी में बस ${firstLead} का हाथ थाम लो`],
+        [`सॉरी, आगे से ऐसा कभी नहीं होगा`, `मैं यहीं तुम्हारे साथ रुकता हूँ`],
       ],
       conflict: [
-        [`सॉरी, चलो शांत होकर बात कर लेते हैं`, `ग़ुस्सा छोड़ो, मेरी पूरी बात तो सुन लो`],
-        [`आराम से बैठकर बात सुलझाते हैं`, `थोड़ा रुक कर माहौल शांत होने दो`],
-        [`बिना चिल्लाए सच-सच समझाओ मुझे`, `एक पल रुक कर चुपचाप सुनो`],
+        [`चलो शांत होकर बात कर लेते हैं`, `ग़ुस्सा छोड़ो, मेरी पूरी बात तो सुन लो`],
+        [`आराम से बैठकर बात सुलझाते हैं`, `मेरा वह मतलब नहीं था, एक पल सुनो तो`],
+        [`बिना चिल्लाए सच-सच समझाओ मुझे`, `ठीक है, पहले अपनी बात पूरी कर लो`],
       ],
       mystery: [
-        [`सीधे बताओ, यहाँ सच में क्या छिपा है?`, `आस-पास ध्यान से नज़र रखो`],
-        [`तुम कुछ छिपा ${isMaleLead ? 'रहे' : 'रही'} हो न मुझसे?`, `चुप रहकर सामने वाले का अगला कदम देखो`],
-        [`भरोसा करो और पूरी बात साफ़ करो`, `इस जगह के सुराग पर ध्यान दो`],
+        [`सीधे बताओ, यहाँ सच में क्या छिपा है?`, `किस पर शक है तुम्हें? नाम बताओ`],
+        [`तुम कुछ छिपा ${isMaleLead ? 'रहे' : 'रही'} हो न मुझसे?`, `इतनी घबराहट किस बात की है?`],
+        [`भरोसा करो और पूरी बात साफ़ करो`, `असली राज़ क्या है यहाँ?`],
       ],
       dramatic: [
         [`अब जो सच है, साफ़-साफ़ बता दो`, `अकेले में चलकर बात करें?`],
-        [`मुझे सिर्फ़ तुम्हारा सच्चा जवाब चाहिए`, `हल्की मुस्कान से तनाव कम करो`],
+        [`मुझे सिर्फ़ तुम्हारा सच्चा जवाब चाहिए`, `बात घुमाओ मत, सीधे मुद्दे पर आओ`],
         [`बिना डरे सीधे बात रखो`, `सबसे पहले मेरा सवाल सुनो`],
       ],
       decision: [
         [`मैं तैयार हूँ, चलो साथ मिलकर करते हैं`, `थोड़ा वक़्त लो पर दिल से फैसला करना`],
-        [`मुझ पर भरोसा करके हाथ बढ़ाओ`, `पहले पूरी बात समझा दो मुझे`],
-        [`अब यहीं बात पक्की करके आगे बढ़ते हैं`, `सोच-समझकर अपना जवाब दो`],
+        [`मुझ पर भरोसा रखो, मैं साथ दूँगा`, `पहले पूरी बात समझा दो मुझे`],
+        [`अब यहीं बात पक्की करके आगे बढ़ते हैं`, `तुम्हें क्या लगता है, क्या सही रहेगा?`],
       ],
       progression: [
         [`चलो यहाँ से कहीं शांति में चलते हैं`, `अब बताओ, आगे क्या प्लान है हमारा?`],
-        [`तुम्हारी पसंद क्या है, वही करते हैं`, `हाथ बढ़ाओ, साथ चलते हैं`],
-        [`आज का दिन हमारे नाम रखें?`, `अपना अगला कदम प्यार से बताओ`],
+        [`तुम्हारी पसंद क्या है, वही करते हैं`, `चलो साथ में चलते हैं`],
+        [`आज का दिन हमारे नाम रखें?`, `अब आगे क्या करना चाहती हो?`],
       ],
       transition: [
         [`चलो साथ में आगे चलते हैं`, `जाने से पहले एक बात तो बताते जाओ`],
-        [`कहीं कॉफी पीने चलें थोड़ी देर?`, `थोड़ा रुककर हालात समझो`],
-        [`चलते-चलते दिल की बात पूरी करते हैं`, `आस-पास देखकर आगे बढ़ो`],
+        [`कहीं कॉफी पीने चलें थोड़ी देर?`, `बाहर चलकर आराम से बात करें?`],
+        [`चलते-चलते दिल की बात पूरी करते हैं`, `जल्दी क्या है, दो मिनट रुक जाओ न`],
       ],
       dialogue: [
-        [`सच बताओ ${firstLead}, तुम्हारे दिल में क्या है?`, `पूरे भरोसे के साथ अपनी बात कहो`],
-        [`हल्के से मुस्कुरा कर सीधा जवाब दो`, `तुम जो ${isMaleLead ? 'चाहते' : 'चाहती'} हो, वही होगा—बस बोल दो`],
+        [`सच बताओ ${firstLead}, तुम्हारे दिल में क्या है?`, `पूरी ईमानदारी से अपनी बात कहो न`],
+        [`सीधा जवाब दो, बात मत टालो`, `तुम जो ${isMaleLead ? 'चाहते' : 'चाहती'} हो, वही होगा—बस बोल दो`],
         [`आज बिना किसी झिझक के दिल खोल दो`, `बताओ, अभी इस वक़्त कैसा लग रहा है?`],
       ],
     };
@@ -1610,32 +1754,40 @@ function buildLocalizedFallbackChoices(params: {
   }
 
   if (language === 'english') {
+    if (hasHighObsession && !isProfane) {
+      const thrillerPool = [
+        [`Why are you really following me, ${firstLead}?`, `Tell me straight what you want from me`],
+        [`Stop playing games and step back a little`, `Wait—how did you even know I was here?`],
+        [`I'm not running away, so say whatever you came to say`, `Cut the act and tell me the truth`],
+      ];
+      return thrillerPool[pickIdx % thrillerPool.length];
+    }
     const map: Record<FallbackSceneCategory, string[][]> = {
       interaction: [
-        [`Be honest with me—what's on your mind?`, `Smile softly and step a little closer`],
+        [`Be honest with me—what's on your mind?`, `Come sit closer for a minute, let's talk`],
         [`Trust me, I'm right here with you`, `Don't hold back what you really feel`],
-        [`Let's just sit and talk for a minute`, `Tease lightly to ease the air`],
+        [`Let's just sit and talk for a minute`, `Seriously, how are you holding up today?`],
       ],
       emotional: [
         hasHighRomance
           ? [`Honestly? Just stay close right here`, `Tell me what you're feeling—I mean it`]
           : [`I'm listening with an open heart, tell me`, `Wait—what do you really want, ${firstLead}?`],
         [`Whatever happened before, I'm here now`, `Let's clear the air gently`],
-        [`I'm sorry—I shouldn't have made things harder`, `Just stay quiet and hold onto the moment`],
+        [`I'm sorry—I shouldn't have made things harder`, `I'm not going anywhere, stay with me`],
       ],
       conflict: [
         [`Let's both breathe and talk calmly`, `Drop the anger for a second and hear me out`],
-        [`I'm not fighting you—tell me what's wrong`, `Wait a beat and let things cool down`],
+        [`I'm not fighting you—tell me what's wrong`, `Wait, that came out wrong—hear me out`],
         [`Say it straight without shouting`, `Step back before things go too far`],
       ],
       mystery: [
-        [`Wait—what aren't you telling me?`, `Look closer at what's out of place`],
-        [`You're hiding something, aren't you?`, `Stay quiet and see who slips up`],
-        [`Trust me and tell me the whole story`, `Ask ${firstLead} what really happened`],
+        [`Wait—what aren't you telling me?`, `Who else is involved in this?`],
+        [`You're hiding something, aren't you?`, `Why do you look so tense right now?`],
+        [`Trust me and tell me the whole story`, `What really happened back there, ${firstLead}?`],
       ],
       dramatic: [
         [`Put everything on the table right now`, `Can we talk privately for a minute?`],
-        [`I just want the truth straight from you`, `Keep your cool and read the room`],
+        [`I just want the truth straight from you`, `Quit dodging and tell me plainly`],
         [`Say what you really mean without holding back`, `Hear my side first before reacting`],
       ],
       decision: [
@@ -1645,18 +1797,18 @@ function buildLocalizedFallbackChoices(params: {
       ],
       progression: [
         [`Let's get out of here and go somewhere quiet`, `So what do you feel like doing next?`],
-        [`Whatever you're up for, I'm with you`, `Walk beside ${firstLead} without rushing`],
+        [`Whatever you're up for, I'm with you`, `Walk with me for a minute`],
         [`Want to pause for a breather?`, `Tell me where we're headed next`],
       ],
       transition: [
         [`Come on, walk with me for a minute`, `Before we leave, answer me one thing`],
-        [`Want to grab coffee somewhere quieter?`, `Hold on—let's check the hallway first`],
-        [`Keep talking while we walk`, `Take a slow breath and look around`],
+        [`Want to grab coffee somewhere quieter?`, `Hold on—let's talk right here first`],
+        [`Keep talking while we walk`, `Take a slow breath, what happened?`],
       ],
       dialogue: [
         [`Tell me honestly, ${firstLead}—how are you feeling?`, `Speak straight from the heart`],
-        [`Quit teasing and give me a real answer`, `I'm all ears, go ahead`],
-        [`No more dodging—just say it`, `Wait—did you mean what you just said?`],
+        [`Quit dodging and give me a real answer`, `I'm all ears, go ahead`],
+        [`No more guessing—just say it`, `Wait—did you mean what you just said?`],
       ],
     };
     const pool = map[category] || map.dialogue;
@@ -1670,64 +1822,675 @@ function buildLocalizedFallbackChoices(params: {
 
   if (isYoursCompanion) {
     const pool = [
-      [`Sach batao ${firstLead}, dil mein kya chhupa ${rahi} ho?`, `Halke se smile karke thoda paas baitho`],
+      [`Sach batao ${firstLead}, dil mein kya chhupa ${rahi} ho?`, `Itna socho mat, thoda paas baitho na`],
       [`Main hamesha tumhare saath hoon, chinta mat karo`, `Aaj sirf tumhari baatein sunne ka mann hai`],
-      [`Chalo kahin shaanti se walk par chalein?`, `Meri aankhon mein dekh kar sach bolo na`],
+      [`Chalo kahin shaanti se walk par chalein?`, `Sach bolo na, itni chup kyun ho aaj?`],
     ];
     return pool[pickIdx % pool.length];
   }
 
+  if (hasHighObsession && !isProfane) {
+    const thrillerPool = [
+      [`Tum yahan kya kar ${rahi} ho, ${firstLead}?`, `Seedha batao, tum mujhse kya ${chahti} ho?`],
+      [`Mujh par nazar kyun rakh ${rahi} ho tum?`, `Dekho, itni ajeeb baatein mat karo—sach bolo`],
+      [`Main kahin nahi bhaag raha, jo kehna hai saaf kaho`, `Pichhli baat bhool jao aur ab door raho`],
+    ];
+    return thrillerPool[pickIdx % thrillerPool.length];
+  }
+
   const map: Record<FallbackSceneCategory, string[][]> = {
     interaction: [
-      [`Sach batao, tumhare dil mein kya chal raha hai?`, `Halke se muskura kar baat aage badhao`],
-      [`Mujh par bharosa rakho, main yahin hoon`, `Thoda paas aakar haath thaam lo`],
-      [`Aaram se pyaar se baat karte hain na`, `Shant reh kar thoda close baitho`],
+      [`Sach batao, tumhare dil mein kya chal raha hai?`, `Itna serious mat ho, thoda muskurao na`],
+      [`Mujh par bharosa rakho, main yahin hoon`, `Thoda paas aao, aaram se baat karte hain`],
+      [`Aaram se pyaar se baat karte hain na`, `Batao, aaj itni shaant kyun lag ${rahi} ho?`],
     ],
     emotional: [
       hasHighRomance
         ? [`Bas aise hi mere paas rehna humesha`, `Sach batao ${firstLead}, dil mein kya hai?`]
-        : [`Main dil se keh raha hoon—wait, meri baat toh suno`, `Sach batao ${firstLead}, tum kya ${chahti} ho?`],
+        : [`Main dil se keh raha hoon, meri baat toh suno`, `Sach batao ${firstLead}, tum kya ${chahti} ho?`],
       [`Jo bhi hua, main ab humesha saath hoon`, `Purani galatfehmi pyaar se door karein?`],
-      [`Sorry, ab aage se aisi galti nahi hogi`, `Khamoshi mein ${firstLead} ke paas khade raho`],
+      [`Sorry, ab aage se aisi galti nahi hogi`, `Main yahin hoon tumhare saath, tension mat lo`],
     ],
     conflict: [
-      [`Sorry yaar, chalo shant hokar baat karein`, `Gussa chhodo, meri poori baat toh sun lo`],
-      [`Aaram se baith kar masla suljhate hain`, `Thoda peeche hat kar mahaul thanda hone do`],
-      [`Bina chillaye sach-sach samjhao mujhe`, `Ek pal ruk kar chupchaap suno`],
+      [`Chalo shant hokar baat karein, gussa chhodo`, `Meri poori baat toh sun lo ek baar`],
+      [`Aaram se baith kar masla suljhate hain`, `Mera woh matlab nahi tha, ek second suno`],
+      [`Bina chillaye sach-sach samjhao mujhe`, `Chup hokar socho, aise ladne se kya hoga?`],
     ],
     mystery: [
-      [`Seedhe batao, yahan sach mein kya chhupa hai?`, `Aas-paas dhyaan se nazar rakho`],
-      [`Tum kuch chhupa ${rahi} ho na mujhse?`, `Chup reh kar saamne wale ki chaal dekho`],
-      [`Bharosa karo aur poori baat clear karo`, `Is jagah ke clue par focus karo`],
+      [`Seedhe batao, yahan sach mein kya chhupa hai?`, `Kis par shak hai tumhe? Naam batao`],
+      [`Tum kuch chhupa ${rahi} ho na mujhse?`, `Itni ghabrahat kis baat ki hai, batao?`],
+      [`Bharosa karo aur poori baat clear karo`, `Asli raaz kya hai yahan ka?`],
     ],
     dramatic: [
       [`Ab jo sach hai, sabke saamne clear kar do`, `Akele mein chal kar baat karein?`],
-      [`Mujhe sirf tumhara sachcha jawab chahiye`, `Halki muskaan se tension kam karo`],
-      [`Bina dare seedhe faisla lo`, `Sabse pehle mera sawaal suno`],
+      [`Mujhe sirf tumhara sachcha jawab chahiye`, `Baat ghumaana band karo aur sach bolo`],
+      [`Bina dare seedhe faisla lo`, `Pehle mera ek sawaal suno`],
     ],
     decision: [
       [`Main tayyar hoon, chalo saath milkar karte hain`, `Thoda waqt lo par sahi faisla karna`],
-      [`Mujh par bharosa karke haath badhao`, `Pehle poori baat samjha do mujhe`],
-      [`Abhi baat pakki karke aage badhte hain`, `Soch samajh kar apna jawab do`],
+      [`Mujh par bharosa rakho, main saath doonga`, `Pehle poori baat samjha do mujhe`],
+      [`Abhi baat pakki karke aage badhte hain`, `Tum batao, kya karna theek rahega?`],
     ],
     progression: [
       [`Chalo yahan se kahin shaanti mein chalte hain`, `Ab batao, aage kya plan hai humara?`],
-      [`Tumhari pasand kya hai, wahi karte hain`, `Haath badhao, saath chalte hain`],
+      [`Tumhari pasand kya hai, wahi karte hain`, `Chalo saath mein aage chalte hain`],
       [`Aaj ka din humare naam rakhein?`, `Tum jo ${kahogi} wahi kar lete hain`],
     ],
     transition: [
       [`Chalo saath mein aage chalte hain`, `Jaane se pehle ek baat toh batao`],
-      [`Kahin coffee peene chalein thodi der?`, `Thodi doori bana kar mahaul samjho`],
-      [`Chalte-chalte dil ki baat poori karte hain`, `Aas-paas dekh kar aage badho`],
+      [`Kahin coffee peene chalein thodi der?`, `Bahar chal kar shaanti se baat karein?`],
+      [`Chalte-chalte dil ki baat poori karte hain`, `Do minute ruk jao na, meri baat suno`],
     ],
     dialogue: [
-      [`Sach batao ${firstLead}, tumhare dil mein kya hai?`, `Poore bharose ke saath apni baat kaho`],
-      [`Halke se muskura kar seedha jawab do`, `Tum jo ${chahti} ho, wahi hoga—bas bol do`],
-      [`Aaj bina kisi jhijhak ke dil khol do`, `Batao, abhi iss waqt kaisa feel ho raha hai?`],
+      [`Sach batao ${firstLead}, tumhare dil mein kya hai?`, `Bina kisi jhijhak ke seedhi baat bolo`],
+      [`Seedha batao, tum kya chhupa ${rahi} ho?`, `Tum jo ${chahti} ho, wahi hoga—bas bol do`],
+      [`Aaj bina kisi dar ke dil khol do`, `Batao, abhi iss waqt kaisa feel ho raha hai?`],
     ],
   };
   const pool = map[category] || map.dialogue;
   return pool[pickIdx % pool.length];
+}
+
+const NON_ACTOR_CAPITALIZED_WORDS = new Set([
+  'the', 'this', 'that', 'after', 'before', 'while', 'when', 'where', 'with', 'without', 'user', 'you',
+  'your', 'she', 'he', 'they', 'there', 'here', 'scene', 'villa', 'library', 'room', 'bedroom', 'college',
+  'campus', 'hallway', 'corridor', 'studio', 'office', 'terrace', 'balcony', 'canteen', 'cafe', 'night',
+  'morning', 'evening', 'today', 'yesterday', 'tomorrow', 'monday', 'tuesday', 'wednesday', 'thursday',
+  'friday', 'saturday', 'sunday', 'sorry', 'please', 'wait', 'what', 'why', 'how', 'who', 'love', 'hate',
+  'trust', 'obsession', 'danger', 'illusion', 'story', 'main', 'haan', 'nahi', 'thik', 'theek', 'hata',
+]);
+
+function extractContextActors(params: {
+  leadFirst: string;
+  otherCast: NonNullable<ContinuityStoryContext['characters']>;
+  userMessage: string;
+  currentScene: string;
+  lastStoryDialogue: string;
+  memories: { summary: string; importance?: number }[];
+}): { mentionedInUser: string; actorInContext: string } {
+  const { leadFirst, otherCast, userMessage, currentScene, lastStoryDialogue, memories } = params;
+  const leadLower = leadFirst.toLowerCase();
+
+  for (const c of otherCast) {
+    const first = (c.name || '').trim().split(/\s+/)[0];
+    if (first && first.length >= 2 && first.toLowerCase() !== leadLower) {
+      if (new RegExp(`\\b${first}\\b`, 'i').test(userMessage)) {
+        return { mentionedInUser: first, actorInContext: first };
+      }
+    }
+  }
+
+  const contextBlob = `${currentScene} ${lastStoryDialogue} ${memories.map((m) => m.summary).join(' ')}`;
+  for (const c of otherCast) {
+    const first = (c.name || '').trim().split(/\s+/)[0];
+    if (first && first.length >= 2 && first.toLowerCase() !== leadLower) {
+      if (new RegExp(`\\b${first}\\b`, 'i').test(contextBlob)) {
+        return { mentionedInUser: '', actorInContext: first };
+      }
+    }
+  }
+
+  // Fallback regex for proper names in prose scenes/memories like "after Samar exits" or "assaulted Vivaan"
+  const capRe = /\b([A-Z][a-z]{2,16})\b/g;
+  const scanForName = (source: string): string => {
+    let m: RegExpExecArray | null;
+    while ((m = capRe.exec(source)) !== null) {
+      const candidate = m[1];
+      const lower = candidate.toLowerCase();
+      if (lower !== leadLower && !NON_ACTOR_CAPITALIZED_WORDS.has(lower)) {
+        return candidate;
+      }
+    }
+    return '';
+  };
+
+  // Prefer names from memory/scene
+  const fromSceneOrMemory = scanForName(`${currentScene} ${memories.map((m) => m.summary).join(' ')}`);
+  if (fromSceneOrMemory && new RegExp(`\\b${fromSceneOrMemory}\\b`, 'i').test(userMessage)) {
+    return { mentionedInUser: fromSceneOrMemory, actorInContext: fromSceneOrMemory };
+  }
+  return { mentionedInUser: '', actorInContext: fromSceneOrMemory };
+}
+
+function tryBuildContextAwareResponse(params: {
+  language: LanguageCode;
+  leadName: string;
+  leadFirst: string;
+  isMaleLead: boolean;
+  safeScene: string;
+  baseScene: string;
+  userMessage: string;
+  intent: ExtendedIntent;
+  hasWarmTrust: boolean;
+  hasHighRomance: boolean;
+  hasHighObsession: boolean;
+  isProfane: boolean;
+  hateVal: number;
+  trustVal: number;
+  lastStoryDialogue: string;
+  mentionedActorInUser: string;
+  actorInContext: string;
+  usedTexts: Set<string>;
+  seedIndex: number;
+  sceneIndex: number;
+  recentStoryCount: number;
+}): FallbackTemplate | null {
+  const {
+    language,
+    leadName,
+    leadFirst,
+    isMaleLead,
+    safeScene,
+    baseScene,
+    userMessage,
+    intent,
+    hasWarmTrust,
+    hasHighRomance,
+    hasHighObsession,
+    isProfane,
+    hateVal,
+    trustVal,
+    lastStoryDialogue,
+    mentionedActorInUser,
+    actorInContext,
+    usedTexts,
+    seedIndex,
+    sceneIndex,
+    recentStoryCount,
+  } = params;
+
+  const trimmed = userMessage.trim();
+  const msgLower = trimmed.toLowerCase();
+  const lastLower = lastStoryDialogue.toLowerCase();
+  const lastAskedQuestion = /\?/.test(lastStoryDialogue);
+
+  const pickFresh = (candidates: FallbackTemplate[]): FallbackTemplate | null =>
+    pickFirstFreshTemplate(candidates, usedTexts, seedIndex);
+
+  const pHinglish = isMaleLead
+    ? {
+        looks: 'dekhta hai',
+        stands: 'khada hota hai',
+        walks: 'chalta hai',
+        stops: 'rukta hai',
+        her: 'uski',
+        karti: 'karta',
+        rahi: 'raha',
+        khadi: 'khada',
+        karungi: 'karunga',
+        paungi: 'paunga',
+        chahti: 'chahta',
+        chali: 'chala',
+        jaungi: 'jaunga',
+        aayi: 'aaya',
+        thi: 'tha',
+        leti: 'leta',
+        chhodti: 'chhodta',
+        jaati: 'jaata',
+        gayi: 'gaya',
+      }
+    : {
+        looks: 'dekhti hai',
+        stands: 'khadi hoti hai',
+        walks: 'chalti hai',
+        stops: 'rukti hai',
+        her: 'uski',
+        karti: 'karti',
+        rahi: 'rahi',
+        khadi: 'khadi',
+        karungi: 'karungi',
+        paungi: 'paungi',
+        chahti: 'chahti',
+        chali: 'chali',
+        jaungi: 'jaungi',
+        aayi: 'aayi',
+        thi: 'thi',
+        leti: 'leti',
+        chhodti: 'chhodti',
+        jaati: 'jaati',
+        gayi: 'gayi',
+      };
+
+  const pEn = isMaleLead ? { sub: 'he', obj: 'him', pos: 'his' } : { sub: 'she', obj: 'her', pos: 'her' };
+
+  const vHi = isMaleLead
+    ? {
+        looks: 'देखता है',
+        stands: 'खड़ा होता है',
+        walks: 'चलता है',
+        his: 'उसकी',
+        rahi: 'रहा',
+        chahti: 'चाहता',
+        wala: 'वाला',
+        karungi: 'करूँगा',
+        speaks: 'बोलता है',
+        jaunga: 'जाऊँगा',
+        chala: 'चला',
+        chuka: 'चुका',
+        leti: 'लेता',
+        thaharti: 'ठहरता है',
+      }
+    : {
+        looks: 'देखती है',
+        stands: 'खड़ी होती है',
+        walks: 'चलती है',
+        his: 'उसकी',
+        rahi: 'रही',
+        chahti: 'चाहती',
+        wala: 'वाली',
+        karungi: 'करूँगी',
+        speaks: 'बोलती है',
+        jaunga: 'जाऊँगी',
+        chala: 'चली',
+        chuka: 'चुकी',
+        leti: 'लेती',
+        thaharti: 'ठहरती है',
+      };
+
+  // 1. Profanity / Gaali / Hostile dismissal — sharp, zero smiling, reacts directly to the disrespect
+  if (isProfane && intent === 'conflict') {
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `${leadName} की भौंहे तन जाती हैं और चेहरे से सारी नर्मी एक पल में गायब हो जाती है; वह सीधे तुम्हारी आँखों में ${vHi.looks}।`,
+          dialogue:
+            hateVal >= 50 || trustVal <= 25
+              ? `ज़बान सँभाल कर बात करो! पहले ही तुम्हारे तौर-तरीक़े देख ${vHi.chuka} हूँ—ऐसी गंदी ज़बान और बदतमीज़ी मैं बिल्कुल बर्दाश्त नहीं ${vHi.karungi}।`
+              : `तमीज़ से बात करो! यह गाली-गलौज और बदतमीज़ी किस हक से कर रहे हो?`,
+        },
+        {
+          narration: `${safeScene} का माहौल अचानक ठंडा पड़ जाता है। ${leadFirst} एक क़दम पीछे हटकर सख़्त लहजे में ${vHi.speaks}।`,
+          dialogue: `अपना लहज़ा ठीक करो पहले। एक लफ़्ज़ और ऐसा बोला न, तो मैं यहीं से उठ कर ${vHi.chala} ${vHi.jaunga}।`,
+        },
+        {
+          narration: `${leadName} अपनी मुट्ठी भींचकर बिल्कुल शांत मगर तीखे अंदाज़ में तुम्हारे सामने ${vHi.stands}।`,
+          dialogue: `सीधी बात करनी है तो इंसान की तरह बोलो—यहाँ बदतमीज़ी सुनने के लिए कोई नहीं बैठा।`,
+        },
+      ]);
+    }
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName}'s expression hardens instantly, every trace of warmth vanishing as ${pEn.sub} glares straight at you.`,
+          dialogue:
+            hateVal >= 50 || trustVal <= 25
+              ? `Watch your mouth. After everything between us, don't think for a second I'm going to tolerate being sworn at like that.`
+              : `Don't talk to me like that. Drop the cursing and speak with basic respect, or walk away.`,
+        },
+        {
+          narration: `The air in ${safeScene} drops icy cold while ${leadFirst} squares ${pEn.pos} shoulders and refuses to flinch.`,
+          dialogue: `Say one more thing like that and we are completely done talking. Fix your tone right now.`,
+        },
+        {
+          narration: `${leadName} takes half a step back, ${pEn.pos} voice low and cutting.`,
+          dialogue: `Swearing at me won't scare me or prove a thing. Speak cleanly or leave me alone.`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `${leadName} ki aankhein ek dam sakht ho jaati hain aur chehre se saari narmi gayab ho jaati hai; woh seedha tumhe ${pHinglish.looks}.`,
+        dialogue:
+          hateVal >= 50 || trustVal <= 25
+            ? `Zabaan sambhal kar baat karo! Ek toh pehle hi bharosa zero kar rakha hai, upar se yeh ghatiya gaali aur badtameezi bilkul bardasht nahi ${pHinglish.karungi} main.`
+            : `Oye, tameez bhool gaye ho kya? Aisi ghatiya zabaan use karke kya saabit karna chahte ho?`,
+      },
+      {
+        narration: `${safeScene} ka mahaul ek second mein thanda pad jaata hai. ${leadFirst} sakht andaaz mein seedhe tumhare saamne ${pHinglish.stands}.`,
+        dialogue: `Apna lehza theek karo pehle! Ek lafz aur aisa bola na, toh main yahin se uth kar ${pHinglish.chali} ${pHinglish.jaungi}.`,
+      },
+      {
+        narration: `${leadName} ek kadam peeche hat kar bilkul thandi aur teekhi nazar se tumhe ${pHinglish.looks}.`,
+        dialogue: `Gaali dekar aur badtameezi karke tum kuch bhi jeet nahi loge. Seedha bolna hai toh dhang se baat karo, warna yahin baat khatam.`,
+      },
+    ]);
+  }
+
+  // 2. Direct Character Name Check-In (e.g., "Niharika? Tum ho? Kya baat h?", "Isha? Sun rahi ho?")
+  const leadNameRe = new RegExp(`\\b${leadFirst}\\b`, 'i');
+  const isDesireOrPrompt = /(kya\s*chaht|what\s*do\s*you\s*want|se\s*puchho|naam\s*kya|who\s*are\s*you|kiss|marunga|sorry|maaf)/i.test(
+    msgLower
+  );
+  const hasCheckInCue =
+    /(\btum\s*ho\b|\byahan\s*ho\b|\bsun\s*rah[ei]\b|\bkya\s*baat\b|\bkya\s*hua\b|\bare\s*you\s*there\b|\byou\s*there\b|\bwhat'?s\s*(?:wrong|up)\b|\bhello\b|\bhey\b|\bhi\b|तुम\s*हो|क्या\s*बात|क्या\s*हुआ)/i.test(
+      msgLower
+    ) ||
+    (leadNameRe.test(trimmed) && /\?/.test(trimmed) && trimmed.split(/\s+/).length <= 7);
+
+  if (leadNameRe.test(trimmed) && !isDesireOrPrompt && hasCheckInCue && intent !== 'threat' && intent !== 'affection') {
+    if (language === 'hindi') {
+      return pickFresh(
+        hasHighObsession
+          ? [
+              {
+                narration: `${baseScene} की हल्की ख़ामोशी में ${leadName} बिल्कुल क़रीब आकर सीधे तुम्हारी आँखों में ${vHi.looks}, नज़र में एक अजीब सी चमक लिए।`,
+                dialogue: `हाँ, मैं ${leadFirst} ही हूँ... तुम्हें क्या लगा इतनी आसानी से दूर ${vHi.chala} ${vHi.jaunga}? अब जब ख़ुद बुला ही लिया है, तो बताओ—इतना घबरा क्यों रहे हो?`,
+              },
+              {
+                narration: `तुम्हारी आवाज़ सुनते ही ${leadFirst} एक क़दम और पास ${vHi.walks}, चेहरे पर शांत मगर बेहद गहरा भाव लिए।`,
+                dialogue: `मैं यहीं हूँ, और मेरी बात बस इतनी है कि तुम मुझसे नज़रें बचाकर कहीं नहीं जा सकते। कुछ छुपाने की सोच रहे थे क्या?`,
+              },
+            ]
+          : hasHighRomance
+          ? [
+              {
+                narration: `${leadName} हल्की मुस्कान के साथ थोड़ा और क़रीब आकर तुम्हारी तरफ़ ${vHi.looks}।`,
+                dialogue: `हाँ, मैं ${leadFirst} ही हूँ... क्या बात है, आवाज़ में इतनी बेचैनी क्यों लग रही है? सब ठीक तो है न?`,
+              },
+            ]
+          : [
+              {
+                narration: `${leadName} तुम्हारी आवाज़ पर ठहरकर सीधे तुम्हारी ओर ${vHi.looks}।`,
+                dialogue: `हाँ, मैं ${leadFirst} ही हूँ—कहो क्या बात है, अचानक ऐसे क्यों पूछ रहे हो?`,
+              },
+            ]
+      );
+    }
+    if (language === 'english') {
+      return pickFresh(
+        hasHighObsession
+          ? [
+              {
+                narration: `Out of the quiet edge of ${safeScene}, ${leadName} steps right into your space, ${pEn.pos} eyes locked onto yours without blinking.`,
+                dialogue: `Yes, it's me—${leadFirst}. Did you really think I wouldn't be right here? Now stop looking so startled and tell me why you were checking.`,
+              },
+              {
+                narration: `${leadFirst} tilts ${pEn.pos} head slightly with an unsettlingly calm smile.`,
+                dialogue: `I'm right here where I always am. Why do you sound nervous just saying my name?`,
+              },
+            ]
+          : hasHighRomance
+          ? [
+              {
+                narration: `${leadName} softens immediately at the sound of ${pEn.pos} name and steps a fraction closer.`,
+                dialogue: `Yeah, it's just me, ${leadFirst}. What's going on—you sound a little tense?`,
+              },
+            ]
+          : [
+              {
+                narration: `${leadName} pauses and turns fully toward you in ${safeScene}.`,
+                dialogue: `Yes, I'm ${leadFirst}—I'm right here. What's on your mind?`,
+              },
+            ]
+      );
+    }
+    return pickFresh(
+      hasHighObsession
+        ? [
+            {
+              narration: `${baseScene} ke sannate mein ${leadName} bilkul paas aakar tumhe ek tak ${pHinglish.looks}, aankhon mein ajeeb si chamak aur junoon liye.`,
+              dialogue: `Haan, main ${leadFirst} hi hoon... tumhe kya laga, main tumhe akela chhod kar ${pHinglish.chali} ${pHinglish.jaungi}? Baat bas itni hai ki tum mujhse door nahi reh sakte—itna ghabra kyun rahe ho?`,
+            },
+            {
+              narration: `Tumhari aawaz sunte hi ${leadFirst} ek kadam aur qareeb ${pHinglish.walks}, itna paas ki ${pHinglish.her} maujoodgi saaf mehsoos ho sake.`,
+              dialogue: `Main yahin hoon, aur kahin ${pHinglish.gayi} bhi nahi ${pHinglish.thi}. Asli sawaal yeh hai ki aise ghabra kar mera naam kyun le rahe ho?`,
+            },
+            {
+              narration: `${leadName} halka sa sar jhuka kar thandi muskaan ke saath tumhari aankhon mein ${pHinglish.looks}.`,
+              dialogue: `Haan, ${leadFirst} hi hoon—shukar hai pehchaan toh liya... baat kuch khaas nahi, bas yeh yaad dilaane ${pHinglish.aayi} ${pHinglish.thi} ki meri nazar hamesha tum par rehti hai.`,
+            },
+          ]
+        : hasHighRomance
+        ? [
+            {
+              narration: `${leadName} apna naam sun kar halki si narm muskaan ke saath paas ${pHinglish.walks}.`,
+              dialogue: `Haan, main ${leadFirst} hi hoon... batao kya baat hai, itne pareshan kyun lag rahe ho?`,
+            },
+            {
+              narration: `${safeScene} mein ${leadFirst} thoda aur qareeb aakar pyaar se tumhari taraf ${pHinglish.looks}.`,
+              dialogue: `Main yahin hoon tumhare saamne. Kya hua, itni jaldi check kyun kar rahe ho?`,
+            },
+          ]
+        : [
+            {
+              narration: `${leadName} tumhari aawaz sun kar ruk ${pHinglish.jaati} hai aur seedha tumhari taraf ${pHinglish.looks}.`,
+              dialogue: `Haan, main ${leadFirst} hi hoon. Kya baat hai, aise achanak kyun puchh rahe ho?`,
+            },
+            {
+              narration: `${safeScene} mein ${leadFirst} thoda paas aakar seedhe tumhe ${pHinglish.looks}.`,
+              dialogue: `Main yahin hoon—kaho, kya hua? Koi zaroori baat thi kya?`,
+            },
+          ]
+    );
+  }
+
+  // 3. Phone / Call / Message mention in user message
+  if (/\b(phone|call|msg|message|text|ring|missed\s*call|notification)\b|फ़ोन|कॉल|मैसेज/i.test(msgLower)) {
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `फ़ोन का ज़िक्र सुनते ही ${leadName} की निगाहें एक सेकंड को ठहर जाती हैं।`,
+          dialogue: hasHighObsession
+            ? `किसका फ़ोन या मैसेज देख रहे थे? मुझे हर बात का पता होना चाहिए।`
+            : `फ़ोन पर किससे बात चल रही थी इतनी देर से? साफ़ बताओ।`,
+        },
+      ]);
+    }
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `${leadName}'s eyes flick down briefly at the mention of the phone, posture tightening.`,
+          dialogue: hasHighObsession
+            ? `Who was calling or texting you just now? Don't pretend it wasn't important.`
+            : `Who's on your phone right now? Let's not hide things here.`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `Phone ka zikr sunte hi ${leadName} ki nazar ek second ke liye teekhi ho jaati hai.`,
+        dialogue: hasHighObsession
+          ? `Kiska call ya message check kar rahe the abhi? Mujhse kuch chhupane ki zaroorat nahi hai.`
+          : `Phone par kis-se baat chal rahi thi ya kiska message tha? Saaf batao na.`,
+      },
+    ]);
+  }
+
+  // 4. Mentioning another cast/context character by name (e.g. Samar, Vivaan, Kabir)
+  if (mentionedActorInUser && !/(kya\s*chaht|marunga|kiss|sorry)/i.test(msgLower)) {
+    if (language === 'hindi') {
+      return pickFresh([
+        {
+          narration: `${mentionedActorInUser} का नाम सुनते ही ${leadName} के चेहरे का रंग हल्का सा बदल जाता है।`,
+          dialogue: `इस वक़्त ${mentionedActorInUser} की बात बीच में क्यों ला रहे हो? अभी जो बात हम दोनों के बीच है, उस पर ध्यान दो।`,
+        },
+      ]);
+    }
+    if (language === 'english') {
+      return pickFresh([
+        {
+          narration: `At the mention of ${mentionedActorInUser}, ${leadName}'s jaw tightens slightly.`,
+          dialogue: `Why bring ${mentionedActorInUser} up right now? ${mentionedActorInUser} isn't the one standing in front of you—talk to me directly.`,
+        },
+      ]);
+    }
+    return pickFresh([
+      {
+        narration: `${mentionedActorInUser} ka naam sunte hi ${leadName} ek second ruk kar tumhe dhyan se ${pHinglish.looks}.`,
+        dialogue: `Abhi ${mentionedActorInUser} ki baat beech mein kyun laaye? Woh jahan bhi ho, is waqt tumhare saamne main ${pHinglish.khadi} hoon—seedhe mujhse baat karo.`,
+      },
+      {
+        narration: `${safeScene} mein ${leadFirst} ke chehre par halki tension aati hai jab tum ${mentionedActorInUser} ka zikr karte ho.`,
+        dialogue: `${mentionedActorInUser} ko chhodo—pehle yeh batao tumhare aur mere beech abhi kya chal raha hai?`,
+      },
+    ]);
+  }
+
+  // 5. Short contextual probes anchored to what the character JUST said in recentMessages ("Kyun?", "Kaun?", "Kya matlab?", "Thik", "Haan", "Ok")
+  if (lastStoryDialogue) {
+    const isShortWho = /^(?:kaun|kon|who|kisne|kisko|किसने|कौन)[?!. ]*$/i.test(trimmed);
+    const isShortWhy = /^(?:kyun|kyu|kyon|why|kisliye|क्यों)[?!. ]*$/i.test(trimmed);
+    const allowHighFreqProbe = sceneIndex < 6 && recentStoryCount < 6;
+    const isExplicitClarify = /^(?:kya\s*matlab|matlab|what\s*do\s*you\s*mean|explain|sach\s*mein|really|क्या\s*मतलब)[?!. ]*$/i.test(
+      trimmed
+    );
+    const isShortClarify =
+      isExplicitClarify ||
+      (allowHighFreqProbe &&
+        /^(?:sach|kya\s*hua|kya\s*baat\s*hai|batao|bolo|phir|क्या\s*हुआ)[?!. ]*$/i.test(trimmed));
+    const isShortAck =
+      allowHighFreqProbe &&
+      /^(?:haan|ha|han|yes|yep|yeah|ok|okay|okk|thik|theek|thik\s*hai|theek\s*hai|sahi|hmm+|hm+|achha|acha|accha|done|fine|ठीक|ঠিক\s*है|हाँ|अच्छा)[.! ]*$/i.test(
+        trimmed
+      );
+
+    const lastHadTruthOrTrust = /(sach|bharosa|trust|truth|sunni|sun|chhupa|secret|hide|honest|clear)/i.test(lastLower);
+    const lastHadTensionOrExit = /(gussa|door|leave|exit|chale|nikal|khatam|stop|limit)/i.test(lastLower);
+
+    if (isShortWho) {
+      if (language === 'english') {
+        return pickFresh([
+          {
+            narration: `${leadName} drops ${pEn.pos} voice, glancing briefly over one shoulder at ${safeScene}.`,
+            dialogue: actorInContext
+              ? `I'm talking about ${actorInContext}—and anyone else pretending they aren't involved right now.`
+              : `No one outside this room needs to know. Right now it's just between you and me.`,
+          },
+        ]);
+      }
+      if (language === 'hindi') {
+        return pickFresh([
+          {
+            narration: `${leadName} आवाज़ धीमी कर ${vHi.leti} है और एक पल तुम्हारी आँखों में ${vHi.looks}।`,
+            dialogue: actorInContext
+              ? `${actorInContext} की ही बात कर ${vHi.rahi} हूँ—और बाक़ी सब जो बाहर दिखावा कर रहे हैं।`
+              : `किसी और की नहीं, बात सिर्फ़ हम दोनों के बीच की है—बाहर वालों को बीच में मत लाओ।`,
+          },
+        ]);
+      }
+      return pickFresh([
+        {
+          narration: `${leadName} ek pal aas-paas dekh kar apni aawaz thodi dheemi kar ${pHinglish.leti} hai.`,
+          dialogue: actorInContext
+            ? `${actorInContext} ke alawa aur kaun hoga? Par abhi un sab ko side rakho aur meri baat suno.`
+            : hasHighObsession
+            ? `Kaun aur hoga? Yahan sirf tum aur main hain—kisi teesre ki fikr karne ki zaroorat nahi hai.`
+            : `Kisi aur ka naam lene ki zaroorat nahi—jo chal raha hai woh hum dono ke beech hi hai.`,
+        },
+      ]);
+    }
+
+    if (isShortWhy) {
+      if (language === 'english') {
+        return pickFresh([
+          {
+            narration: `${leadName} exhales slowly, keeping ${pEn.pos} gaze steady on yours.`,
+            dialogue: hasHighObsession
+              ? `Because I don't let go of things that matter to me—and right now, you're the only thing on my mind.`
+              : hasHighRomance
+              ? `Because after everything between us, I don't want more silence or distance tonight.`
+              : `Because pretending nothing happened only makes the tension worse between us.`,
+          },
+        ]);
+      }
+      if (language === 'hindi') {
+        return pickFresh([
+          {
+            narration: `${leadName} गहरी साँस लेकर सीधे तुम्हारी आँखों में ${vHi.looks}।`,
+            dialogue: hasHighObsession
+              ? `क्योंकि मुझे अपने क़रीब रहने वालों की हर बात जाननी होती है—और तुम अब अलग नहीं हो।`
+              : hasHighRomance
+              ? `क्योंकि इतनी दूर आने के बाद अब मैं तुम्हारे और मेरे बीच कोई दूरी नहीं ${vHi.chahti}।`
+              : `क्योंकि सच को टालने से बात ख़त्म नहीं होती, बल्कि और उलझती जाती है।`,
+          },
+        ]);
+      }
+      return pickFresh([
+        {
+          narration: `${leadName} bina palke jhapkaye seedha tumhari aankhon mein ${pHinglish.looks}.`,
+          dialogue: hasHighObsession
+            ? `Kyunki main kisi bhi cheez ko adhoora nahi ${pHinglish.chhodti}—aur tumhe toh bilkul bhi nahi.`
+            : hasHighRomance
+            ? `Kyunki itna sab hone ke baad ab mujhe aur doori nahi chahiye hum dono ke beech.`
+            : `Kyunki baat chhupa kar kuch theek nahi hota—jo sawaal hai woh aaj yahin clear hona chahiye.`,
+        },
+      ]);
+    }
+
+    if (isShortClarify) {
+      if (language === 'english') {
+        return pickFresh([
+          {
+            narration: `${leadFirst} steps half a pace closer in ${safeScene}, lowering ${pEn.pos} voice.`,
+            dialogue: hasHighObsession
+              ? `I meant every word—stop acting clueless when we both know why things feel this tense.`
+              : hasHighRomance
+              ? `I mean I'm tired of holding back what I feel when you're right here in front of me.`
+              : `I mean don't shrug it off—what I just said actually matters to us.`,
+          },
+        ]);
+      }
+      if (language === 'hindi') {
+        return pickFresh([
+          {
+            narration: `${leadFirst} थोड़ा और पास आकर साफ़ और धीमे स्वर में ${vHi.looks}।`,
+            dialogue: hasHighObsession
+              ? `मेरा मतलब बिल्कुल साफ़ है—अनजान बनने का नाटक मत करो, तुम सब समझ रहे हो।`
+              : hasHighRomance
+              ? `मेरा मतलब इतना ही है कि अब मैं तुम्हारे सामने अपनी बात और छुपाना नहीं ${vHi.chahti}।`
+              : `मतलब साफ़ है—मैंने जो अभी कहा, उसे हल्के में मत लो।`,
+          },
+        ]);
+      }
+      return pickFresh([
+        {
+          narration: `${leadFirst} thoda sa paas aakar aawaz dheemi ${pHinglish.karti} hai aur seedha tumhe ${pHinglish.looks}.`,
+          dialogue: hasHighObsession
+            ? `Mera matlab bilkul seedha hai—anjaan mat bano, tumhe achhe se pata hai main kis baare mein bol ${pHinglish.rahi} hoon.`
+            : hasHighRomance
+            ? `Matlab bas itna ki ab jab hum akele hain, toh dil ki baat chhupane ka koi fayda nahi.`
+            : `Matlab saaf hai—jo maine abhi kaha usse lightly mat lo, mujhe tumhara poora dhyaan chahiye.`,
+        },
+      ]);
+    }
+
+    if (isShortAck) {
+      if (language === 'english') {
+        return pickFresh([
+          {
+            narration: `${leadName} catches your short reply and watches your face closely instead of moving on.`,
+            dialogue: lastAskedQuestion
+              ? `Don't just give me a one-word answer—answer what I actually just asked you.`
+              : lastHadTruthOrTrust
+              ? `Alright, if you mean that, then stop holding back and tell me your side properly.`
+              : `Okay, but saying that quietly doesn't tell me what you're really thinking right now.`,
+          },
+        ]);
+      }
+      if (language === 'hindi') {
+        return pickFresh([
+          {
+            narration: `तुम्हारा छोटा सा जवाब सुनकर ${leadName} पल भर ${vHi.thaharti} है और ध्यान से तुम्हारी तरफ़ ${vHi.looks}।`,
+            dialogue: lastAskedQuestion
+              ? `सिर्फ़ एक शब्द कह कर बात मत टालो—मैंने जो अभी पूछा था, उसका पूरा जवाब दो।`
+              : lastHadTruthOrTrust
+              ? `अगर सच में मान रहे हो, तो अब बिना किसी झिझक के अपनी असली बात रखो।`
+              : actorInContext
+              ? `${actorInContext} के जाने के बाद कम से कम अब तुम खुलकर बोल सकते हो।`
+              : `सिर्फ़ 'ठीक है' से काम नहीं चलेगा—बताओ तो सही, मन में क्या चल रहा है?`,
+          },
+        ]);
+      }
+      return pickFresh([
+        {
+          narration: `Tumhara chhota sa jawab sun kar ${leadName} thoda sa sar jhuka kar gaur se tumhe ${pHinglish.looks}.`,
+          dialogue: lastAskedQuestion
+            ? `Bas ek lafz bol kar baat mat taalo—maine jo abhi puchha tha, uska seedha aur poora jawab do na.`
+            : lastHadTruthOrTrust
+            ? `Chalo achha hai agar tum sach mein sunne ko tayyar ho—toh ab bina kuch chhupaye apni side clear karo.`
+            : actorInContext
+            ? `${actorInContext} ke jaane ke baad kam se kam ab toh hum dono bina kisi rukawat ke saaf baat kar sakte hain.`
+            : lastHadTensionOrExit
+            ? `Theek hai par aise chupchaap haan bolne se tension kam nahi hogi—khol kar bolo kya soch rahe ho.`
+            : hasHighObsession
+            ? `Bas itna hi? Sirf haan ya theek keh kar tum mujhse baat khatam nahi kar sakte.`
+            : `Sirf ek word bol kar chup ho jaoge? Thoda khul kar batao na, dimaag mein kya chal raha hai.`,
+        },
+      ]);
+    }
+  }
+
+  return null;
 }
 
 export function generateFallbackStoryTurn(params: {
@@ -1783,36 +2546,61 @@ export function generateFallbackStoryTurn(params: {
   const second = !isYoursCompanion && otherCast.length > 0 ? otherCast[sceneIndex % otherCast.length] : undefined;
 
   const { category, intent } = classifyConversationalIntent({ story, userMessage, mode, sceneIndex });
-  const isSevere = intent === 'threat' || intent === 'conflict';
+  const isProfane = isProfaneOrHostileMessage(msgLower);
+  const isSevere = intent === 'threat' || intent === 'conflict' || isProfane;
   const trimmedUser = cleanSnippet(userMessage, 110);
-  const safeScene = cleanSnippet(currentScene || story.setting || story.title, 120) || 'the scene';
-  const baseScene = safeScene.split(/\s+[—-]\s+/)[0]?.trim() || safeScene;
+  const resolvedPlace = resolveShortScenePlace(currentScene, story.setting, language);
+  const safeScene = resolvedPlace || 'the scene';
+  const baseScene = safeScene;
   const leadFirst = lead.name.split(/\s+/)[0] || lead.name;
   const secondFirst = second ? second.name.split(/\s+/)[0] || second.name : '';
   const isMaleLead = /^(male|man|boy|m)\b/i.test((lead.gender || '').trim());
   const roleShort = cleanSnippet(lead.role || lead.relationshipToUser || 'saathi', 55);
 
+  const trustMeter = meters.find((m) => /(trust|bharosa|yakeen|faith)/i.test(`${m.id} ${m.label || ''}`));
+  const loveMeter = meters.find((m) => /(love|affection|romance|bond|crush|closeness)/i.test(`${m.id} ${m.label || ''}`));
+  const hateMeter = meters.find((m) => /(hate|fear|jealous|tension|anger|doubt|resent)/i.test(`${m.id} ${m.label || ''}`));
+  const obsessionMeter = meters.find((m) => /(obsession|possessive|fixation)/i.test(`${m.id} ${m.label || ''}`));
+  const dangerMeter = meters.find((m) => /(danger|threat|risk)/i.test(`${m.id} ${m.label || ''}`));
   const positiveMeter = meters.find(
-    (m) => !/(hate|fear|jealous|tension|anger|doubt)/i.test(m.id)
+    (m) => !/(hate|fear|jealous|tension|anger|doubt|danger|obsession|threat|risk)/i.test(`${m.id} ${m.label || ''}`)
   );
-  const hateMeter = meters.find((m) => /(hate|fear|jealous|tension|anger|doubt)/i.test(m.id));
-  const loveMeter = meters.find((m) => /(love|affection|romance|bond|crush|closeness)/i.test(m.id));
+
+  const hateVal = hateMeter?.value ?? 0;
+  const trustVal = trustMeter?.value ?? positiveMeter?.value ?? 40;
+  const loveVal = loveMeter?.value ?? 0;
+  const obsessionVal = obsessionMeter?.value ?? 0;
+  const dangerVal = dangerMeter?.value ?? 0;
+
   const isRomanticGenre = /(romance|love|heart|passion|companion|crush|marriage)/i.test(
     `${story.primaryCategory || ''} ${(story.tags || []).join(' ')}`
   );
-  const hasWarmTrust = (positiveMeter?.value ?? 40) >= 55;
+  const isThrillerGenre = /(thriller|obsess|stalk|dark|crime|psychological|suspense)/i.test(
+    `${story.title || ''} ${story.primaryCategory || ''} ${(story.tags || []).join(' ')}`
+  );
+  const hasWarmTrust = !isSevere && trustVal >= 55 && hateVal < 55;
   const hasHighRomance =
     !isSevere &&
-    (((loveMeter?.value ?? 0) >= 60 && (hateMeter?.value ?? 0) <= 35) ||
+    hateVal <= 35 &&
+    ((loveVal >= 60 && trustVal >= 35) ||
       (Boolean(story.isYoursCompanion) && (positiveMeter?.value ?? 0) >= 60) ||
-      (isRomanticGenre && (positiveMeter?.value ?? 0) >= 75 && (hateMeter?.value ?? 0) <= 25));
+      (isRomanticGenre && (positiveMeter?.value ?? 0) >= 75 && hateVal <= 25));
+  const hasHighObsession = !isSevere && (obsessionVal >= 60 || dangerVal >= 60 || (isThrillerGenre && !hasHighRomance));
 
   const usedTexts = extractRecentUsedTexts(recentMessages);
   for (const excluded of excludeTexts) {
     const norm = normalizeForMatch(excluded);
     if (norm) usedTexts.add(norm);
   }
-  const recentStoryCount = recentMessages.filter((m) => m.role === 'story').length;
+  const recentStoryMessages = recentMessages.filter((m) => m.role === 'story');
+  const recentStoryCount = recentStoryMessages.length;
+  const lastStoryMsg = recentStoryMessages[recentStoryMessages.length - 1];
+  const lastStoryDialogue =
+    lastStoryMsg?.beats
+      ?.slice()
+      .reverse()
+      .find((b) => b?.type === 'dialogue' && typeof b.text === 'string' && b.text.trim().length > 0)?.text || '';
+
   const seedIndex =
     sceneIndex +
     recentStoryCount +
@@ -1822,12 +2610,26 @@ export function generateFallbackStoryTurn(params: {
 
   const focusKeyword = extractFocusKeyword(userMessage);
   const questionFocus = detectQuestionFocus(msgLower);
-  const topMemory =
+  const topMemoryRaw =
     memories.length > 0
       ? cleanSnippet([...memories].sort((a, b) => (b.importance || 5) - (a.importance || 5))[0]?.summary, 65)
       : storySummary
       ? cleanSnippet(storySummary.split('|').slice(-1)[0], 65)
       : '';
+  // Never interpolate raw English memory sentences inside Hindi/Hinglish narration
+  const safeMemoryHook =
+    language === 'english' && topMemoryRaw && !topMemoryRaw.endsWith('…')
+      ? stripDoubleQuotes(topMemoryRaw)
+      : '';
+
+  const { mentionedInUser: mentionedActorInUser, actorInContext } = extractContextActors({
+    leadFirst,
+    otherCast,
+    userMessage,
+    currentScene,
+    lastStoryDialogue,
+    memories,
+  });
 
   const synthCtx: SynthContext = {
     language,
@@ -1842,16 +2644,48 @@ export function generateFallbackStoryTurn(params: {
     category,
     hasWarmTrust,
     hasHighRomance,
+    hasHighObsession,
+    isProfane,
     focusKeyword,
     questionFocus,
-    memoryHook: stripDoubleQuotes(topMemory),
+    memoryHook: safeMemoryHook,
+    memoryActor: actorInContext,
     seedIndex,
     sceneIndex,
     recentStoryCount,
   };
 
-  let selected: FallbackTemplate;
+  let selected: FallbackTemplate | undefined;
   let nextScene = safeScene;
+
+  if (mode !== 'continue') {
+    const contextHit = tryBuildContextAwareResponse({
+      language,
+      leadName: lead.name,
+      leadFirst,
+      isMaleLead,
+      safeScene,
+      baseScene,
+      userMessage,
+      intent,
+      hasWarmTrust,
+      hasHighRomance,
+      hasHighObsession,
+      isProfane,
+      hateVal,
+      trustVal,
+      lastStoryDialogue,
+      mentionedActorInUser,
+      actorInContext,
+      usedTexts,
+      seedIndex,
+      sceneIndex,
+      recentStoryCount,
+    });
+    if (contextHit) {
+      selected = contextHit;
+    }
+  }
 
   if (language === 'hindi') {
     const v = isMaleLead
@@ -2230,7 +3064,9 @@ export function generateFallbackStoryTurn(params: {
     const overflowBank: FallbackTemplate[] = isSevere
       ? [...pools.conflict, ...pools.threat]
       : [...pools.dialogue, ...pools.question, ...pools.agreement, ...pools.ask_time_plan];
-    selected = pickNonRepeatingTemplate(pools[intent] || pools.dialogue, overflowBank, usedTexts, synthCtx);
+    if (!selected) {
+      selected = pickNonRepeatingTemplate(pools[intent] || pools.dialogue, overflowBank, usedTexts, synthCtx);
+    }
   } else if (language === 'english') {
     const p = isMaleLead ? { sub: 'he', obj: 'him', pos: 'his' } : { sub: 'she', obj: 'her', pos: 'her' };
 
@@ -2506,7 +3342,9 @@ export function generateFallbackStoryTurn(params: {
     const overflowBank: FallbackTemplate[] = isSevere
       ? [...pools.conflict, ...pools.threat]
       : [...pools.dialogue, ...pools.question, ...pools.agreement, ...pools.ask_time_plan];
-    selected = pickNonRepeatingTemplate(pools[intent] || pools.dialogue, overflowBank, usedTexts, synthCtx);
+    if (!selected) {
+      selected = pickNonRepeatingTemplate(pools[intent] || pools.dialogue, overflowBank, usedTexts, synthCtx);
+    }
   } else {
     // Natural Hinglish
     const p = isMaleLead
@@ -2877,7 +3715,9 @@ export function generateFallbackStoryTurn(params: {
     const overflowBank: FallbackTemplate[] = isSevere
       ? [...pools.conflict, ...pools.threat]
       : [...pools.dialogue, ...pools.question, ...pools.agreement, ...pools.ask_time_plan];
-    selected = pickNonRepeatingTemplate(pools[intent] || pools.dialogue, overflowBank, usedTexts, synthCtx);
+    if (!selected) {
+      selected = pickNonRepeatingTemplate(pools[intent] || pools.dialogue, overflowBank, usedTexts, synthCtx);
+    }
   }
 
   if (selected.nextScene) {
@@ -2907,6 +3747,8 @@ export function generateFallbackStoryTurn(params: {
     isYoursCompanion,
     isMaleLead,
     hasHighRomance,
+    hasHighObsession,
+    isProfane,
     sceneIndex,
     seedOffset: recentStoryCount + usedTexts.size + (mode === 'regenerate' ? 1 : 0),
   });
@@ -2947,16 +3789,42 @@ export function generateFallbackSuggestions(params: {
   const lead = leadChar?.name?.split(/\s+/)[0] || 'them';
   const isMaleLead = /^(male|man|boy|m)\b/i.test((leadChar?.gender || '').trim());
   const meters = Array.isArray(params.meters) ? params.meters : [];
-  const positiveMeter = meters.find((m) => !/(hate|fear|jealous|tension|anger|doubt)/i.test(m.id));
-  const hateMeter = meters.find((m) => /(hate|fear|jealous|tension|anger|doubt)/i.test(m.id));
-  const loveMeter = meters.find((m) => /(love|affection|romance|bond|crush|closeness)/i.test(m.id));
+  const trustMeter = meters.find((m) => /(trust|bharosa|yakeen|faith)/i.test(`${m.id} ${m.label || ''}`));
+  const loveMeter = meters.find((m) => /(love|affection|romance|bond|crush|closeness)/i.test(`${m.id} ${m.label || ''}`));
+  const hateMeter = meters.find((m) => /(hate|fear|jealous|tension|anger|doubt|resent)/i.test(`${m.id} ${m.label || ''}`));
+  const obsessionMeter = meters.find((m) => /(obsession|possessive|fixation)/i.test(`${m.id} ${m.label || ''}`));
+  const dangerMeter = meters.find((m) => /(danger|threat|risk)/i.test(`${m.id} ${m.label || ''}`));
+  const positiveMeter = meters.find(
+    (m) => !/(hate|fear|jealous|tension|anger|doubt|danger|obsession|threat|risk)/i.test(`${m.id} ${m.label || ''}`)
+  );
+
+  const hateVal = hateMeter?.value ?? 0;
+  const trustVal = trustMeter?.value ?? positiveMeter?.value ?? 40;
   const hasHighRomance =
-    ((loveMeter?.value ?? 0) >= 60 && (hateMeter?.value ?? 0) <= 35) ||
-    (Boolean(params.story.isYoursCompanion) && (positiveMeter?.value ?? 0) >= 60);
+    hateVal <= 35 &&
+    (((loveMeter?.value ?? 0) >= 60 && trustVal >= 35) ||
+      (Boolean(params.story.isYoursCompanion) && (positiveMeter?.value ?? 0) >= 60));
+  const isThrillerGenre = /(thriller|obsess|stalk|dark|crime|psychological|suspense)/i.test(
+    `${params.story.title || ''} ${params.story.primaryCategory || ''} ${(params.story.tags || []).join(' ')}`
+  );
+  const hasHighObsession = (obsessionMeter?.value ?? 0) >= 60 || (dangerMeter?.value ?? 0) >= 60 || (isThrillerGenre && !hasHighRomance);
   const sceneIdx = (params.sceneIndex || 0) + (params.recentMessages?.length || 0);
 
   if (params.language === 'hindi') {
-    const sets = hasHighRomance
+    const sets = hasHighObsession
+      ? [
+          [
+            `तुम मेरा पीछा क्यों कर ${isMaleLead ? 'रहे' : 'रही'} हो, ${lead}?`,
+            `साफ़ बताओ, तुम मुझसे क्या ${isMaleLead ? 'चाहते' : 'चाहती'} हो?`,
+            `यहाँ मेरे इतने क़रीब मत आओ, सीधा बोलो क्या बात है`,
+          ],
+          [
+            `मुझे डराने की कोशिश मत करो, जो कहना है अभी कहो`,
+            `तुम्हारे इरादे क्या हैं, सच-सच बताओ`,
+            `अभी के अभी यहाँ से चले जाओ`,
+          ],
+        ]
+      : hasHighRomance
       ? [
           [
             `सच बताओ ${lead}, अभी दिल में क्या चल रहा है?`,
@@ -2994,7 +3862,20 @@ export function generateFallbackSuggestions(params: {
     return sets[sceneIdx % sets.length];
   }
   if (params.language === 'english') {
-    const sets = hasHighRomance
+    const sets = hasHighObsession
+      ? [
+          [
+            `Why are you following me, ${lead}?`,
+            `Tell me straight—what do you want from me?`,
+            `Don't come any closer, just say what you're hiding`,
+          ],
+          [
+            `Stop playing games and tell me the truth`,
+            `How did you even know I'd be here right now?`,
+            `Leave me alone and back off`,
+          ],
+        ]
+      : hasHighRomance
       ? [
           [
             `Tell me honestly, ${lead}—what are you feeling right now?`,
@@ -3031,7 +3912,20 @@ export function generateFallbackSuggestions(params: {
         ];
     return sets[sceneIdx % sets.length];
   }
-  const sets = hasHighRomance
+  const sets = hasHighObsession
+    ? [
+        [
+          `Tum yahan kya kar ${isMaleLead ? 'rahe' : 'rahi'} ho, ${lead}?`,
+          `Mujhse kya ${isMaleLead ? 'chahte' : 'chahti'} ho tum?`,
+          `Seedha batao, tum itni ajeeb baatein kyun kar ${isMaleLead ? 'rahe' : 'rahi'} ho?`,
+        ],
+        [
+          `Bina matlab mera peechha karna band karo, poori baat bolo`,
+          `Mujh par nazar rakhna band karo`,
+          `Abhi yahan se chale jao, mujhe akela chhodo`,
+        ],
+      ]
+    : hasHighRomance
     ? [
         [
           `Sach batao ${lead}, dil mein kya chal raha hai?`,
@@ -3047,7 +3941,7 @@ export function generateFallbackSuggestions(params: {
     : [
         [
           `Sach batao ${lead}, tumhare dil mein kya hai?`,
-          `Halke se muskura kar baat aage badhao`,
+          `Baat ghumaao mat, seedhi baat bolo`,
           `Main poori imaandari se tumhare saath hoon`,
         ],
         [

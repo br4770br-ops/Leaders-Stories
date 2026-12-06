@@ -493,6 +493,19 @@ const STORY_GEMINI_SAFETY_SETTINGS = [
   { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_NONE },
 ];
 
+const FALLBACK_GEMINI_SAFETY_SETTINGS = [
+  { category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+  { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+  { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+  { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+];
+
+function isSafetyConfigRejectedError(err: unknown): boolean {
+  const status = extractErrorStatusCode(err);
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return status === 400 && /safety|harm|threshold|block_none|invalid_argument/i.test(msg);
+}
+
 export class GeminiProviderAdapter implements AiProviderAdapter {
   readonly id: AiProviderId = 'gemini';
   readonly label = 'Google Gemini';
@@ -602,7 +615,7 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
         const extractor = new IncrementalBeatsExtractor(castNames);
 
         try {
-          const config: Record<string, unknown> = {
+          const baseConfig: Record<string, unknown> = {
             systemInstruction,
             responseMimeType: 'application/json',
             responseSchema,
@@ -611,14 +624,38 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
             abortSignal: controller.signal,
           };
           if (thinkingLevel) {
-            config.thinkingConfig = { thinkingLevel };
+            baseConfig.thinkingConfig = { thinkingLevel };
           }
 
-          const stream = await ai.models.generateContentStream({
-            model,
-            contents: prompt,
-            config,
-          });
+          let stream;
+          try {
+            stream = await ai.models.generateContentStream({
+              model,
+              contents: prompt,
+              config: baseConfig,
+            });
+          } catch (firstErr) {
+            if (!isSafetyConfigRejectedError(firstErr) || controller.signal.aborted) {
+              throw firstErr;
+            }
+            try {
+              stream = await ai.models.generateContentStream({
+                model,
+                contents: prompt,
+                config: { ...baseConfig, safetySettings: FALLBACK_GEMINI_SAFETY_SETTINGS },
+              });
+            } catch (secondErr) {
+              if (!isSafetyConfigRejectedError(secondErr) || controller.signal.aborted) {
+                throw secondErr;
+              }
+              const { safetySettings: _omit, ...withoutSafety } = baseConfig;
+              stream = await ai.models.generateContentStream({
+                model,
+                contents: prompt,
+                config: withoutSafety,
+              });
+            }
+          }
 
           const iterator = stream[Symbol.asyncIterator]();
           let gotAnyChunk = false;
@@ -744,7 +781,7 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
       );
 
       try {
-        const config: Record<string, unknown> = {
+        const baseConfig: Record<string, unknown> = {
           systemInstruction,
           responseMimeType: 'application/json',
           responseSchema,
@@ -753,14 +790,38 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
           abortSignal: controller.signal,
         };
         if (thinkingLevel) {
-          config.thinkingConfig = { thinkingLevel };
+          baseConfig.thinkingConfig = { thinkingLevel };
         }
 
-        const response = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config,
-        });
+        let response;
+        try {
+          response = await ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: baseConfig,
+          });
+        } catch (firstErr) {
+          if (!isSafetyConfigRejectedError(firstErr) || controller.signal.aborted) {
+            throw firstErr;
+          }
+          try {
+            response = await ai.models.generateContent({
+              model,
+              contents: prompt,
+              config: { ...baseConfig, safetySettings: FALLBACK_GEMINI_SAFETY_SETTINGS },
+            });
+          } catch (secondErr) {
+            if (!isSafetyConfigRejectedError(secondErr) || controller.signal.aborted) {
+              throw secondErr;
+            }
+            const { safetySettings: _omit, ...withoutSafety } = baseConfig;
+            response = await ai.models.generateContent({
+              model,
+              contents: prompt,
+              config: withoutSafety,
+            });
+          }
+        }
 
         const rawResponseText = response.text || '{}';
         const payload = normalizeStoryTurnPayload(rawResponseText, currentScene, [], {
@@ -814,7 +875,7 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
       );
 
       try {
-        const config: Record<string, unknown> = {
+        const baseConfig: Record<string, unknown> = {
           systemInstruction,
           responseMimeType: 'application/json',
           safetySettings: STORY_GEMINI_SAFETY_SETTINGS,
@@ -832,13 +893,26 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
           },
         };
         if (thinkingLevel) {
-          config.thinkingConfig = { thinkingLevel };
+          baseConfig.thinkingConfig = { thinkingLevel };
         }
-        const response = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config,
-        });
+        let response;
+        try {
+          response = await ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: baseConfig,
+          });
+        } catch (firstErr) {
+          if (!isSafetyConfigRejectedError(firstErr) || controller.signal.aborted) {
+            throw firstErr;
+          }
+          const { safetySettings: _omit, ...withoutSafety } = baseConfig;
+          response = await ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: withoutSafety,
+          });
+        }
         const parsed = extractJsonObject(response.text || '{"suggestions":[]}') as {
           suggestions?: unknown[];
         };

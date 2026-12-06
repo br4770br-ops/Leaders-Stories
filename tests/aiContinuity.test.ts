@@ -1713,12 +1713,197 @@ test('28. Consensual adult romance framing, policy-refusal detection & immediate
   assert.ok(!/(dikhana bhi hoga|khana|canteen)/.test(combinedText));
 });
 
+test('29. Continuity handles English scene/memory cleanup, obsessive name check-ins, profanity conflict, and short contextual follow-ups', () => {
+  // 1) Screenshot 1 regression: long English currentScene + English memory + "Thik"
+  const sheHatesStory: NonNullable<StoryTurnBody['story']> = {
+    id: 'she-hates-me',
+    title: 'She Hates Me',
+    tagline: 'Campus rivalry turned personal.',
+    about: 'Intense tension between rivals after a heated fallout.',
+    setting: 'The Villa',
+    primaryCategory: 'Romance',
+    tags: ['rival', 'drama'],
+    isYoursCompanion: false,
+    characters: [
+      {
+        name: 'Isha Sharma',
+        age: '21',
+        gender: 'Female',
+        role: 'Academic Rival & Debate Captain',
+        personality: 'Sharp, guarded, proud',
+        speakingStyle: 'Direct Hinglish',
+        relationshipToUser: 'Rival',
+      },
+      {
+        name: 'Samar',
+        age: '22',
+        gender: 'Male',
+        role: 'Debate Vice-Captain',
+        personality: 'Calculated',
+        speakingStyle: 'Brief',
+        relationshipToUser: 'Rival associate',
+      },
+    ],
+  };
 
+  const screenshot1Turn = generateFallbackStoryTurn({
+    story: sheHatesStory,
+    language: 'hinglish',
+    currentScene:
+      'The villa remains filled with heavy, suffocating silence after Samar exits, leaving you and a trembling Isha alone.',
+    sceneIndex: 165,
+    userMessage: 'Thik',
+    meters: [
+      { id: 'love', label: 'Love', value: 85, min: 0, max: 100 },
+      { id: 'hate', label: 'Hate', value: 40, min: 0, max: 100 },
+      { id: 'trust', label: 'Trust', value: 18, min: 0, max: 100 },
+    ],
+    memories: [{ summary: 'The user physically assaulted Vivaan in the library, causing an uproar.', importance: 9 }],
+    recentMessages: [
+      {
+        role: 'story',
+        beats: [
+          { type: 'narration', text: 'Isha looks up cautiously.' },
+          { type: 'dialogue', speakerName: 'Isha Sharma', text: 'Sach batao, ab aage kya karne wale ho?' },
+        ],
+      },
+    ],
+  });
+  const s1Combined = screenshot1Turn.beats.map((b) => b.text).join(' ');
+  assert.ok(!/\. ke ek|ke ek shaant kone mein/i.test(s1Combined) || !s1Combined.includes('alone. ke ek'), `Broken scene concat: ${s1Combined}`);
+  assert.ok(!/\(The user physically/i.test(s1Combined), `Leaked English memory parenthetical: ${s1Combined}`);
+  assert.ok(!/Arre,\s*Thik ke baare mein/i.test(s1Combined), `Robotic filler echo: ${s1Combined}`);
+  assert.ok(!/Chalo dekhte hain, aage kya hota hai/i.test(s1Combined), `Stale generic closer: ${s1Combined}`);
 
+  // 2) Screenshot 2 regression: She's Obsessed (Niharika Sen) direct name check-in
+  const obsessedStory: NonNullable<StoryTurnBody['story']> = {
+    id: 'shes-obsessed',
+    title: "She's Obsessed",
+    tagline: 'She never really lets go.',
+    about: 'A thriller where Niharika tracks your every move.',
+    setting: 'Quiet Apartment Corridor',
+    primaryCategory: 'Thriller',
+    tags: ['obsessive', 'thriller'],
+    isYoursCompanion: false,
+    characters: [
+      {
+        name: 'Niharika Sen',
+        age: '21',
+        gender: 'Female',
+        role: 'Obsessed Honours Classmate',
+        personality: 'Intense, possessive, unsettlingly calm',
+        speakingStyle: 'Low, intense Hinglish',
+        relationshipToUser: 'Obsessed stalker',
+      },
+    ],
+  };
+  const obsessedMeters = [
+    { id: 'obsession', label: 'Obsession', value: 89, min: 0, max: 100 },
+    { id: 'trust', label: 'Illusion of Trust', value: 33, min: 0, max: 100 },
+    { id: 'danger', label: 'Danger', value: 72, min: 0, max: 100 },
+  ];
 
+  const screenshot2Turn = generateFallbackStoryTurn({
+    story: obsessedStory,
+    language: 'hinglish',
+    currentScene: 'Dark Hostel Corridor',
+    sceneIndex: 2,
+    userMessage: 'Niharika? Tum ho? Kya baat h?',
+    meters: obsessedMeters,
+  });
+  const s2Dialogue = screenshot2Turn.beats.find((b) => b.type === 'dialogue')?.text || '';
+  assert.match(s2Dialogue, /Niharika|yahin hoon/i);
+  assert.ok(!/Seedha jawab chahiye/i.test(s2Dialogue), `Generic fallback leaked on check-in: ${s2Dialogue}`);
+  for (const choice of screenshot2Turn.storyChoices) {
+    assert.ok(!/Halke se muskura kar seedha jawab do/i.test(choice), `Stiff stage-direction choice leaked: ${choice}`);
+  }
+  const obsessedSuggestions = generateFallbackSuggestions({
+    story: obsessedStory,
+    language: 'hinglish',
+    currentScene: 'Dark Hostel Corridor',
+    recentMessages: [{ role: 'story', beats: screenshot2Turn.beats }],
+    meters: obsessedMeters,
+  });
+  assert.equal(obsessedSuggestions.length, 3);
+  assert.ok(obsessedSuggestions.some((s) => /(peechha|door|nazar|akela|Niharika|ajeeb)/i.test(s)));
 
+  // 3) Screenshot 3 regression: Profanity / hostility never triggers smiling or "Arre, behenchod ke baare mein"
+  const screenshot3Turn = generateFallbackStoryTurn({
+    story: sheHatesStory,
+    language: 'hinglish',
+    currentScene: 'College Hallway',
+    sceneIndex: 123,
+    userMessage: 'Hata behenchod',
+    meters: [
+      { id: 'love', label: 'Love', value: 100, min: 0, max: 100 },
+      { id: 'hate', label: 'Hate', value: 64, min: 0, max: 100 },
+      { id: 'trust', label: 'Trust', value: 3, min: 0, max: 100 },
+    ],
+  });
+  assert.equal(screenshot3Turn.fallbackCategory, 'conflict');
+  const s3Combined = screenshot3Turn.beats.map((b) => b.text).join(' ');
+  assert.ok(!/muskaan|muskura|Arre,\s*behenchod|galatfehmi ke aaram se/i.test(s3Combined), `Tone-deaf profanity reply: ${s3Combined}`);
+  assert.match(s3Combined.toLowerCase(), /(zabaan|tameez|lehza|gaali|badtameezi)/);
+  assert.ok(screenshot3Turn.meterChanges.some((m) => (m.id === 'hate' && m.delta > 0) || (m.id === 'love' && m.delta < 0) || (m.id === 'trust' && m.delta < 0)));
 
+  // 4) Multi-turn short follow-ups & context actor tracking
+  const samarMentionTurn = generateFallbackStoryTurn({
+    story: sheHatesStory,
+    language: 'hinglish',
+    currentScene: 'The Villa',
+    sceneIndex: 166,
+    userMessage: 'Samar kahan gaya?',
+    meters: [{ id: 'trust', label: 'Trust', value: 45, min: 0, max: 100 }],
+  });
+  assert.ok((samarMentionTurn.beats.find((b) => b.type === 'dialogue')?.text || '').includes('Samar'));
 
+  const whyFollowUpTurn = generateFallbackStoryTurn({
+    story: obsessedStory,
+    language: 'hinglish',
+    currentScene: 'Dark Hostel Corridor',
+    sceneIndex: 3,
+    userMessage: 'Kyun?',
+    meters: obsessedMeters,
+    recentMessages: [
+      {
+        role: 'story',
+        beats: [{ type: 'dialogue', speakerName: 'Niharika Sen', text: 'Tum mujhse door nahi ja sakte.' }],
+      },
+    ],
+  });
+  assert.match((whyFollowUpTurn.beats.find((b) => b.type === 'dialogue')?.text || '').toLowerCase(), /^kyunki/);
 
-
+  // 5) Male lead safety on contextual check-ins & profanity
+  const maleStory: NonNullable<StoryTurnBody['story']> = {
+    id: 'male-check',
+    title: 'Shadows',
+    tagline: 'Silent confrontation.',
+    about: 'Psychological suspense.',
+    setting: 'Corridor',
+    primaryCategory: 'Thriller',
+    tags: ['suspense'],
+    isYoursCompanion: false,
+    characters: [
+      {
+        name: 'Kabir Mehta',
+        age: '24',
+        gender: 'Male',
+        role: 'Lead',
+        personality: 'Intense',
+        speakingStyle: 'Direct',
+        relationshipToUser: 'Rival',
+      },
+    ],
+  };
+  const maleCheckIn = generateFallbackStoryTurn({
+    story: maleStory,
+    language: 'hinglish',
+    currentScene: 'Office',
+    sceneIndex: 4,
+    userMessage: 'Kabir? Tum ho?',
+    meters: obsessedMeters,
+  });
+  const maleText = maleCheckIn.beats.map((b) => b.text).join(' ');
+  assert.ok(!/\b(chali jaungi|gayi|aayi thi|kar leti|chhodti|dekhti hai)\b/i.test(maleText), `Feminine verb on male lead: ${maleText}`);
+});
 
