@@ -1618,7 +1618,7 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
               { role: 'system', content: params.systemInstruction },
               { role: 'user', content: params.userPrompt },
             ],
-            max_tokens: Math.min(Math.max(params.maxTokens, 450), 850),
+            max_tokens: Math.min(Math.max(params.maxTokens, 550), 1000),
             temperature: resolvedTemperature,
           }),
           signal: controller.signal,

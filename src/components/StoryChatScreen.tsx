@@ -550,7 +550,7 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
                     return (
                       <p
                         key={bIdx}
-                        className={`font-editorial italic text-[14.5px] sm:text-[15px] leading-relaxed ${
+                        className={`font-editorial italic text-[14.5px] sm:text-[15px] leading-relaxed whitespace-pre-line ${
                           isYours ? 'text-sky-100/75' : 'text-zinc-300/85'
                         }`}
                       >
@@ -3856,7 +3856,7 @@ export const StoryChatScreen: React.FC<StoryChatScreenProps> = ({
                             return (
                               <p
                                 key={bIdx}
-                                className={`font-editorial italic text-[14.5px] sm:text-[15px] leading-relaxed ${
+                                className={`font-editorial italic text-[14.5px] sm:text-[15px] leading-relaxed whitespace-pre-line ${
                                   isYours ? 'text-sky-100/75' : 'text-zinc-300/85'
                                 }`}
                               >

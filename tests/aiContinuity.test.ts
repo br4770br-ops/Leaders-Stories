@@ -15,6 +15,7 @@ import {
 } from '../server/ai/promptBuilder.ts';
 import { classifyProviderError, createDefaultProviderAdapters } from '../server/ai/providers.ts';
 import {
+  DEFAULT_RUNTIME_AI_CONFIG,
   ProviderExecutionError,
   type AiProviderAdapter,
   type AiProviderId,
@@ -2308,4 +2309,111 @@ test('33. Continue (>>) mode advances Thriller/Obsession and Romance scenes conc
   const mText = maleCont.beats.map((b) => b.text).join(' ');
   assert.ok(!/\b(leti hai|baithi hai|dekhti hai|rukti hai|badhti hai)\b/i.test(mText), `Feminine verb on male continue: ${mText}`);
 });
+
+test('34. Descriptive 1-2 paragraph narration across Live AI prompts, output normalization, token budget, and multi-language fallback', () => {
+  // 1) Token budget allows full 1-2 paragraph narration + dialogue without premature truncation
+  assert.ok(DEFAULT_RUNTIME_AI_CONFIG.maxOutputTokens >= 900);
+
+  // 2) Live AI prompt builders (cast & companion, reply & continue) require 1-2 atmospheric paragraphs before dialogue
+  const castPrompt = buildStoryPromptParts(makeSampleBody());
+  assert.match(castPrompt.systemInstruction, /1-2 full paragraphs/i);
+  assert.match(castPrompt.systemInstruction, /NO USER PUPPETING/i);
+  assert.match(castPrompt.prompt, /1-2 full paragraphs of vivid scene & character-action description/i);
+
+  const companionContinuePrompt = buildStoryPromptParts(
+    makeSampleBody({
+      mode: 'continue',
+      userMessage: '',
+      story: {
+        ...makeSampleBody().story!,
+        isYoursCompanion: true,
+        characters: [makeSampleBody().story!.characters![0]],
+      },
+    })
+  );
+  assert.match(companionContinuePrompt.systemInstruction, /1-2 full atmospheric paragraphs/i);
+  assert.match(companionContinuePrompt.prompt, /1-2 rich, atmospheric paragraphs/i);
+
+  // 3) Normalization preserves multi-paragraph (\n\n) narration > 700 chars and cleans Hinglish typos cleanly
+  const longMultiPara = [
+    'Archive Stack 4 ke aakhiri kone mein yellow emergency lamp ki halki roshni purani kitaabon ke beech lambi parchhaiyan banati hai. Baahar hostel corridor ke darwaze ke paas kisi ke kadam rukte hain, aur phir wahi bhaari khamoshi laut aati hai.',
+    '',
+    'Mein tumhari aankhon mein dekh kar poore tarah shaant rehne ki koshish karta hoon, par Niharika ke haath abhi bhi desk ke kinare par tight hain. Woh bina jaldbaazi dikhaye ek kadam aur paas aati hai, apna phone screen niche ghumakar table par rakhti hai aur dheemi par sakht aawaz mein seedha tumhari taraf dekhti hai.',
+    'Uski nazar ek second ke liye bhi nahi bhatakti—kamre ki thandi hawa aur uski gehri saans ke beech har lafz pehle se zyada wazan rakhne lagta hai, jaise abhi yahan se bina sach jaane bahar nikalna mumkin hi na ho.',
+  ].join('\n');
+  assert.ok(longMultiPara.length > 750);
+
+  const normalized = normalizeStoryTurnPayload(
+    JSON.stringify({
+      beats: [
+        { type: 'narration', speakerName: 'Narrator', text: longMultiPara },
+        { type: 'dialogue', speakerName: 'Isha Kapoor', text: 'Ab aur kuch mat chhupao—seedha sach batao.' },
+      ],
+      meterChanges: [],
+      newScene: 'Archive Stack 4',
+      newMemory: { shouldSave: false },
+      storyChoices: ['Seedha jawab do'],
+    }),
+    'Archive Stack 4',
+    [],
+    { castNames: ['Isha Kapoor'] }
+  );
+
+  const normNarration = normalized.beats.find((b) => b.type === 'narration')?.text || '';
+  assert.ok(normNarration.length > 750, `Narration should not truncate at 700 chars: len=${normNarration.length}`);
+  assert.ok(normNarration.includes('\n\n'), `Paragraph break must be preserved: ${normNarration}`);
+  assert.ok(normNarration.includes('Main tumhari'), `Expected clean Hinglish pronoun fix across paragraph: ${normNarration}`);
+  assert.ok(normNarration.includes('poori tarah'), `Expected clean Hinglish adverb fix: ${normNarration}`);
+
+  // 4) Fallback Story Continuity enriches narration into 2 distinct paragraphs across Hinglish, Hindi, and English
+  const sampleStory = makeSampleBody().story!;
+  for (const lang of ['hinglish', 'hindi', 'english'] as const) {
+    const turn = generateFallbackStoryTurn({
+      story: sampleStory,
+      language: lang,
+      currentScene: 'St. Xavier Campus Library',
+      sceneIndex: 5,
+      userMessage: lang === 'english' ? 'Why are you still awake here?' : lang === 'hindi' ? 'तुम इतनी रात को यहाँ क्या कर रही हो?' : 'Tum itni raat ko yahan kya kar rahi ho?',
+      meters: [{ id: 'love', label: 'Love', value: 78, min: 0, max: 100 }],
+    });
+    const nar = turn.beats.find((b) => b.type === 'narration')?.text || '';
+    const paras = nar.split('\n\n').map((p) => p.trim()).filter(Boolean);
+    assert.equal(paras.length, 2, `Expected 2 paragraphs in ${lang} fallback narration, got: ${nar}`);
+    assert.ok(nar.length >= 220, `Expected rich multi-paragraph description in ${lang}, got len=${nar.length}`);
+  }
+
+  // 5) Hindi female vs male gender check in atmospheric 2nd paragraph (Obsession & Neutral)
+  const hindiObsessedFemale = generateFallbackStoryTurn({
+    story: {
+      ...sampleStory,
+      primaryCategory: 'Thriller',
+      characters: [{ ...sampleStory.characters![0], gender: 'Female' }],
+    },
+    language: 'hindi',
+    currentScene: 'लाइब्रेरी कॉरिडोर',
+    sceneIndex: 0,
+    userMessage: 'तुम यहाँ क्यों खड़ी हो?',
+    meters: [{ id: 'obsession', label: 'Obsession', value: 85, min: 0, max: 100 }],
+  });
+  const hindiFemNar = hindiObsessedFemale.beats.find((b) => b.type === 'narration')?.text || '';
+  assert.ok(hindiFemNar.includes('\n\n'), `Expected 2 Hindi paragraphs: ${hindiFemNar}`);
+  assert.ok(!/चाहता हो|बढ़ाता है/.test(hindiFemNar), `Male verb leaked on Hindi female lead: ${hindiFemNar}`);
+
+  const hindiObsessedMale = generateFallbackStoryTurn({
+    story: {
+      ...sampleStory,
+      primaryCategory: 'Thriller',
+      characters: [{ name: 'Kabir Mehta', gender: 'Male', role: 'Rival', personality: 'Intense', speakingStyle: 'Direct', relationshipToUser: 'Rival' }],
+    },
+    language: 'hindi',
+    currentScene: 'लाइब्रेरी कॉरिडोर',
+    sceneIndex: 0,
+    userMessage: 'तुम यहाँ क्यों खड़े हो?',
+    meters: [{ id: 'obsession', label: 'Obsession', value: 85, min: 0, max: 100 }],
+  });
+  const hindiMaleNar = hindiObsessedMale.beats.find((b) => b.type === 'narration')?.text || '';
+  assert.ok(hindiMaleNar.includes('\n\n'), `Expected 2 Hindi male paragraphs: ${hindiMaleNar}`);
+  assert.ok(!/(चाहती हो|देखती है|खड़ी होती है|बढ़ाती है|रोक लेती है|बोलने को होती है)/.test(hindiMaleNar), `Female verb leaked on Hindi male lead: ${hindiMaleNar}`);
+});
+
 

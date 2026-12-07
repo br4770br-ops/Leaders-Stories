@@ -790,6 +790,13 @@ function extractRecentUsedTexts(recentMessages?: ContinuityRecentMessage[]): Set
         if (beat?.text) {
           const norm = normalizeForMatch(beat.text);
           if (norm) used.add(norm);
+          const paras = beat.text.split(/\n{2,}/);
+          if (paras.length > 1) {
+            for (const para of paras) {
+              const pNorm = normalizeForMatch(para);
+              if (pNorm) used.add(pNorm);
+            }
+          }
         }
       }
     }
@@ -3073,6 +3080,13 @@ export function generateFallbackStoryTurn(params: {
   for (const excluded of excludeTexts) {
     const norm = normalizeForMatch(excluded);
     if (norm) usedTexts.add(norm);
+    const paras = excluded.split(/\n{2,}/);
+    if (paras.length > 1) {
+      for (const para of paras) {
+        const pNorm = normalizeForMatch(para);
+        if (pNorm) usedTexts.add(pNorm);
+      }
+    }
   }
   const recentStoryMessages = recentMessages.filter((m) => m.role === 'story');
   const recentStoryCount = recentStoryMessages.length;
@@ -4306,8 +4320,110 @@ export function generateFallbackStoryTurn(params: {
   const formatBeatText = (text: string): string =>
     stripDoubleQuotes(text).replace(/^([a-z])/, (_, ch: string) => ch.toUpperCase());
 
+  const enrichNarrationParagraphs = (baseRaw: string): string => {
+    const cleanBase = formatBeatText(baseRaw);
+    if (!cleanBase || cleanBase.includes('\n\n') || cleanBase.length >= 280) {
+      return cleanBase;
+    }
+
+    const pEnObj = isMaleLead ? 'his' : 'her';
+    const pEnSubj = isMaleLead ? 'he' : 'she';
+    const vHiAtm = isMaleLead
+      ? { looks: 'देखता है', stands: 'खड़ा होता है', leans: 'झुकता है', holds: 'रोक लेता है', breathes: 'लेता है', smiles: 'मुस्कुराता है', speaks: 'बोलने को होता है' }
+      : { looks: 'देखती है', stands: 'खड़ी होती है', leans: 'झुकती है', holds: 'रोक लेती है', breathes: 'लेती है', smiles: 'मुस्कुराती है', speaks: 'बोलने को होती है' };
+    const vHingAtm = isMaleLead
+      ? { looks: 'dekhta hai', keeps: 'rakhta hai', steps: 'badhta hai', pauses: 'rukta hai', leans: 'jhukta hai', holds: 'sambhalta hai', hides: 'chhupata hai' }
+      : { looks: 'dekhti hai', keeps: 'rakhti hai', steps: 'badhti hai', pauses: 'rukti hai', leans: 'jhukti hai', holds: 'sambhalti hai', hides: 'chhupati hai' };
+
+    let pool: string[] = [];
+    if (language === 'english') {
+      if (isSevere) {
+        pool = [
+          `The air across ${safeScene} turns rigid, every small sound sharpening in the sudden quiet. ${leadFirst} keeps ${pEnObj} shoulders squared and jaw tight, holding steady eye contact without backing down an inch.`,
+          `Heavy stillness settles between the walls of ${safeScene}. ${lead.name} folds ${pEnObj} arms slowly, letting the silence hang just long enough for ${pEnObj} warning to sink in before speaking.`,
+        ];
+      } else if (hasHighObsession) {
+        pool = [
+          `Dim light stretches shadows across ${safeScene}, making the space feel narrower than it was a moment ago. ${leadFirst} stays completely still for a beat, watching every small shift in front of ${isMaleLead ? 'him' : 'her'} as if memorizing the room.`,
+          `An unsettling calm hangs over ${safeScene}, broken only by the faint hum outside. ${lead.name} tilts ${pEnObj} head slightly, ${pEnObj} voice dropping low and deliberate as ${pEnSubj} closes the distance.`,
+        ];
+      } else if (hasHighRomance) {
+        pool = [
+          `Soft warmth lingers in the quiet corners of ${safeScene}, slowing the rush of the evening. ${leadFirst} lets out a quiet breath and lets ${pEnObj} posture soften, gaze lingering a fraction longer than usual.`,
+          `The outside noise fades to a dull hush around ${safeScene}. ${lead.name} shifts a little closer, ${pEnObj} tone turning unhurried and honest as the moment opens up between you.`,
+        ];
+      } else {
+        pool = [
+          `Quiet shadows and muted ambient noise settle around ${safeScene} while neither side rushes to break the pause. ${leadFirst} weighs ${pEnObj} next words carefully, keeping a steady, unreadable expression.`,
+          `A brief, thoughtful hush fills ${safeScene}, drawing focus to the unspoken tension in the air. ${lead.name} adjusts ${pEnObj} stance slightly and meets your eyes head-on before answering.`,
+        ];
+      }
+    } else if (language === 'hindi') {
+      if (isSevere) {
+        pool = [
+          `${safeScene} की हवा में अचानक भारी और सख़्त ख़ामोशी उतर आती है। ${leadFirst} बिना एक क़दम पीछे हटे अपनी नज़रों में साफ़ चेतावनी लिए सीधी मुद्रा में ${vHiAtm.stands}।`,
+          `आसपास का शोर मानो पल भर के लिए थम सा जाता है। ${lead.name} अपनी बात रखने से पहले गहरी साँस ${vHiAtm.breathes}, चेहरे पर बिना किसी नरमी के बिल्कुल सपाट और सधा हुआ भाव रखते हुए।`,
+        ];
+      } else if (hasHighObsession) {
+        pool = [
+          `${safeScene} की हल्की रोशनी में दूरी और भी कम लगने लगती है। ${leadFirst} बिना पलक झपकाए हर हरकत को बेहद ध्यान से ${vHiAtm.looks}, मानो इस पल का पूरा नियंत्रण अपने हाथ में रखना ${isMaleLead ? 'चाहता हो' : 'चाहती हो'}।`,
+          `कमरे की शांत हवा में एक अजीब सा दबाव महसूस होता है। ${lead.name} धीमे और सधे क़दमों के साथ थोड़ा और क़रीब आकर आवाज़ को बिल्कुल निचले स्वर में ${vHiAtm.holds}।`,
+        ];
+      } else if (hasHighRomance) {
+        pool = [
+          `${safeScene} के शांत माहौल में एक सुकून भरी नर्मी घुल जाती है। ${leadFirst} हल्की सी साँस छोड़कर थोड़ा सहज अंदाज़ में तुम्हारी ओर ${vHiAtm.looks}, निगाहों में साफ़ अपनापन लिए।`,
+          `बाहर की हल्की आवाज़ों के बीच यह पल थोड़ा ठहर सा जाता है। ${lead.name} बिना किसी जल्दबाज़ी के अपनी जगह संभालकर बिल्कुल साफ़ और नर्म लहज़े में ${vHiAtm.speaks}।`,
+        ];
+      } else {
+        pool = [
+          `${safeScene} के शांत कोने में कुछ पल के लिए हल्की सी चुप्पी छाई रहती है। ${leadFirst} अपनी बात कहने से पहले थोड़ा ठहरकर हर पहलू को ध्यान से तौलते हुए सीधे सामने ${vHiAtm.looks}।`,
+          `आसपास की हलचल के बावजूद दोनों के बीच का माहौल ध्यान खींच लेता है। ${lead.name} हल्का सा ${vHiAtm.leans} और सधी हुई आवाज़ में अपनी बात आगे ${isMaleLead ? 'बढ़ाता है' : 'बढ़ाती है'}।`,
+        ];
+      }
+    } else {
+      if (isSevere) {
+        pool = [
+          `${safeScene} ke andar achanak ek bhaari sannata chha jaata hai. ${leadFirst} bina ek inch peeche hate seedhe posture mein ${vHingAtm.keeps === 'rakhta hai' ? 'khada rehta hai' : 'khadi rehti hai'}—aankhon mein gussa aur aawaz mein saaf chetaavani liye.`,
+          `Aas-paas ki saari halchal pal bhar ke liye thamb si jaati hai. ${lead.name} apne chehre ke bhaav bilkul pathar jaise sakht ${vHingAtm.keeps} aur bina narmi dikhaye baat seedhi ${vHingAtm.keeps}.`,
+          `Hawa mein ek sakht khichav utar aata hai, jaise ab baat sirf behas se kahin aage nikal chuki ho. ${leadFirst} peeche hatne ke bajaye wahi ruk kar seedha nazar milaye ${vHingAtm.keeps}.`,
+        ];
+      } else if (hasHighObsession) {
+        pool = [
+          `${safeScene} ki halki roshni mein aas-paas ki jagah aur bhi tang lagne lagti hai. ${leadFirst} ek second bhi nazar hataye bina har chhoti movement par gaur ${vHingAtm.keeps}, jaise abhi yahan se nikalne ka koi rasta na chhodna chahe.`,
+          `Kamre ke sannate mein ek ajeeb sa tension tairta rehta hai, bas bahar se aati halki aawaz ke siva sab shant hai. ${lead.name} bina jaldbaazi dikhaye ek kadam aur aage ${vHingAtm.steps} aur aawaz bilkul dheemi kar ${vHingAtm.keeps}.`,
+          `Har parchhai ${safeScene} ki deewaron par thodi aur lambi lagti hai. ${leadFirst} apni jagah se bina hile, bilkul shant aur chubhne wali nazar se har pal ka hisaab ${vHingAtm.keeps}.`,
+        ];
+      } else if (hasHighRomance) {
+        pool = [
+          `${safeScene} ke shaant mahaul mein ek halka sa sukoon aur apnapan utar aata hai. ${leadFirst} gehri saans chhod kar thoda aaram se ${vHingAtm.keeps === 'rakhta hai' ? 'khada rehta hai' : 'khadi rehti hai'}, aawaz aur andaaz dono pehle se kaafi kareeb aur sachche lagte hue.`,
+          `Bahar ka shor dheeme-dheeme peeche chhoot jaata hai aur beech ka faasla kuch kam mehsoos hota hai. ${lead.name} bina kisi jhijhak ke narm nazar se seedhe tumhe ${vHingAtm.looks} aur dheeme lehze mein baat shuru ${vHingAtm.keeps === 'rakhta hai' ? 'karta hai' : 'karti hai'}.`,
+          `Shaam ki halki roshni mein pal thoda thehar sa jaata hai, bina kisi bhaag-daud ke. ${leadFirst} thoda ${vHingAtm.leans} aur narm bhaav ke saath bilkul saaf andaaz mein aage ${vHingAtm.steps}.`,
+        ];
+      } else {
+        pool = [
+          `${safeScene} ke shaant mahaul mein kuch pal ke liye halki si chuppi chhayi rehti hai, jahan aas-paas ki chhoti-chhoti aawazein bhi saaf sunayi deti hain. ${leadFirst} bolne se pehle thoda ${vHingAtm.pauses} aur apne andaaz ko bilkul seedha ${vHingAtm.keeps}.`,
+          `Kamre ki roshni aur beech ka sannata is baat ko aur gehra bana deta hai. ${lead.name} bina baat ghumaye apna dhyaan poori tarah saamne ${vHingAtm.keeps} aur sadi hui aawaz mein jawab dene ke liye aage ${vHingAtm.steps}.`,
+          `Thodi der ke liye aas-paas ka shor bilkul peeche chhoot jaata hai. ${leadFirst} apne lafzon ko soch-samajh kar tole hue seedha tumhari aankhon mein ${vHingAtm.looks}.`,
+        ];
+      }
+    }
+
+    let picked = '';
+    for (let offset = 0; offset < pool.length; offset += 1) {
+      const candidate = pool[(seedIndex + recentStoryCount + offset) % pool.length];
+      if (candidate && !hasStrongOverlap(candidate, usedTexts)) {
+        picked = candidate;
+        break;
+      }
+    }
+    if (!picked) {
+      picked = pool[(seedIndex + recentStoryCount) % pool.length] || '';
+    }
+    return picked ? `${cleanBase}\n\n${picked}` : cleanBase;
+  };
+
   const beats: StoryBeat[] = [
-    { type: 'narration', text: formatBeatText(selected.narration) },
+    { type: 'narration', text: enrichNarrationParagraphs(selected.narration) },
     { type: 'dialogue', speakerName: lead.name, text: formatBeatText(selected.dialogue) },
   ];
 

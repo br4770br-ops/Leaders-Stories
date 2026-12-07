@@ -35,7 +35,7 @@ export const DEFAULT_RUNTIME_AI_CONFIG: RuntimeAiConfig = {
   primaryEnabled: true,
   secondaryEnabled: true,
   fallbackStoryModeEnabled: true,
-  maxOutputTokens: 650,
+  maxOutputTokens: 950,
   retryLimit: 1,
   timeoutMs: 16000,
   cooldownMs: 5 * 60_000,
