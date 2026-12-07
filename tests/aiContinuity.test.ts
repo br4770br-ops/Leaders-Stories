@@ -2416,4 +2416,102 @@ test('34. Descriptive 1-2 paragraph narration across Live AI prompts, output nor
   assert.ok(!/(चाहती हो|देखती है|खड़ी होती है|बढ़ाती है|रोक लेती है|बोलने को होती है)/.test(hindiMaleNar), `Female verb leaked on Hindi male lead: ${hindiMaleNar}`);
 });
 
+test('35. Narrative Director hooks, banned dialogue ledger, stricter loop rejection, and plot-driving continuity', () => {
+  // 1) Token budget gives full creative room for rich multi-paragraph scenes + inventive dialogue
+  assert.ok(DEFAULT_RUNTIME_AI_CONFIG.maxOutputTokens >= 1050);
+
+  // 2) Prompt builder injects rotating STORY DIRECTOR HOOK, choicesMade trajectory, and AVOID REPEATING ledger
+  const turn3Body = makeSampleBody({
+    sceneIndex: 2,
+    choicesMade: ['Questioned the hidden key', 'Followed her to the rooftop'],
+    excludeTexts: ['Batao kya socha hai tumne aage ke liye?'],
+    recentMessages: [
+      { role: 'user', userText: 'Wait' },
+      {
+        role: 'story',
+        beats: [
+          { type: 'narration', text: 'Isha glances toward the staircase.' },
+          { type: 'dialogue', speakerName: 'Isha Kapoor', text: 'Mujhe laga tha tum itni raat ko akela chhod kar chale jaoge.' },
+        ],
+      },
+    ],
+  });
+  const turn4Body = makeSampleBody({ ...turn3Body, sceneIndex: 3 });
+
+  const p3 = buildStoryPromptParts(turn3Body);
+  const p4 = buildStoryPromptParts(turn4Body);
+  assert.match(p3.prompt, /STORY DIRECTOR HOOK \(Turn 3\):/);
+  assert.match(p4.prompt, /STORY DIRECTOR HOOK \(Turn 4\):/);
+  const hook3 = p3.prompt.match(/STORY DIRECTOR HOOK \(Turn 3\): [^\n]+/)?.[0] || '';
+  const hook4 = p4.prompt.match(/STORY DIRECTOR HOOK \(Turn 4\): [^\n]+/)?.[0] || '';
+  assert.notEqual(hook3, hook4);
+  assert.match(p3.prompt, /RECENT CHOICES TAKEN: Questioned the hidden key -> Followed her to the rooftop/);
+  assert.match(p3.prompt, /AVOID REPEATING OR PARAPHRASING THESE ALREADY-SAID LINES:/);
+  assert.match(p3.prompt, /Mujhe laga tha tum itni raat ko akela chhod kar chale jaoge/);
+  assert.match(p3.prompt, /Batao kya socha hai tumne aage ke liye/);
+  assert.match(p3.systemInstruction, /DRIVE THE STORY FORWARD/i);
+
+  // 3) Tightened anti-repetition filter catches paraphrased dialogue (~65% overlap) & 6-gram cloning across 5 turns
+  const loopBody = makeSampleBody({
+    excludeTexts: ['Tumhare phone par abhi jo message aaya woh maine khud dekha hai'],
+    recentMessages: [
+      {
+        role: 'story',
+        beats: [
+          { type: 'dialogue', speakerName: 'Isha Kapoor', text: 'Jo bhi baat chhupa rahe ho aaj yahan sab saaf bata do mujhe.' },
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    isLowQualityStoryOutput(
+      [
+        { type: 'narration', text: 'Isha ek kadam aage badh kar tumhe dekhti hai.' },
+        { type: 'dialogue', speakerName: 'Isha Kapoor', text: 'Jo bhi baat chhupa rahe ho aaj yahan sab saaf bata do.' },
+      ],
+      loopBody
+    ),
+    true
+  );
+  assert.equal(
+    isLowQualityStoryOutput(
+      [
+        { type: 'narration', text: 'Isha phone side rakh kar muskurati hai.' },
+        { type: 'dialogue', speakerName: 'Isha Kapoor', text: 'Tumhare phone par abhi jo message aaya woh maine khud dekha hai—chhupao mat.' },
+      ],
+      loopBody
+    ),
+    true
+  );
+  assert.equal(
+    isLowQualityStoryOutput(
+      [
+        { type: 'narration', text: 'Archive ke bahar kisi ke kadam achanak ruk jaate hain aur batti halki si jhilmilati hai.' },
+        { type: 'dialogue', speakerName: 'Isha Kapoor', text: 'Ruko—yeh chaabi us drawer ki nahi hai, yeh kal raat corridor mein mili thi na?' },
+      ],
+      loopBody
+    ),
+    false
+  );
+
+  // 4) Fallback Story Continuity stays plot-driving with concrete twists & varied scenes across Hinglish/English/Hindi
+  const collectedDialogues = new Set<string>();
+  const sampleStory = makeSampleBody().story!;
+  for (let i = 0; i < 6; i += 1) {
+    const turn = generateFallbackStoryTurn({
+      story: sampleStory,
+      language: 'hinglish',
+      currentScene: 'College Library Hallway',
+      sceneIndex: 10 + i,
+      userMessage: 'Haan',
+      excludeTexts: Array.from(collectedDialogues),
+      meters: [{ id: 'trust', label: 'Trust', value: 65, min: 0, max: 100 }],
+    });
+    const dial = turn.beats.find((b) => b.type === 'dialogue')?.text || '';
+    assert.ok(dial.length > 25);
+    assert.equal(collectedDialogues.has(dial), false, `Duplicate plot dialogue on turn ${i}: ${dial}`);
+    collectedDialogues.add(dial);
+  }
+});
+
 

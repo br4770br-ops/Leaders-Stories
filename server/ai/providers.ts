@@ -386,9 +386,10 @@ async function invokeOpenAiCompatibleChat(params: {
   );
 
   // Presence/frequency penalties distort shared Hinglish/Hindi BPE tokens ("hai", "mein", "ke", "ki")
-  // into broken gibberish. Keep penalties strictly for pure English and use steadier temperature for Indic scripts.
+  // into broken gibberish. Keep penalties strictly for pure English while raising temperature/top_p for creative variety.
   const allowPenalties = !params.language || params.language === 'english';
-  const resolvedTemperature = params.language && params.language !== 'english' ? 0.56 : 0.68;
+  const resolvedTemperature = params.language && params.language !== 'english' ? 0.72 : 0.85;
+  const resolvedTopP = params.language && params.language !== 'english' ? 0.92 : 0.95;
 
   try {
     const sendRequest = async (modelId: string, useJsonFormat: boolean, usePenalties: boolean) => {
@@ -399,11 +400,12 @@ async function invokeOpenAiCompatibleChat(params: {
           { role: 'user', content: params.userPrompt },
         ],
         temperature: resolvedTemperature,
+        top_p: resolvedTopP,
         max_tokens: params.maxTokens,
       };
       if (usePenalties) {
-        bodyPayload.presence_penalty = 0.35;
-        bodyPayload.frequency_penalty = 0.25;
+        bodyPayload.presence_penalty = 0.45;
+        bodyPayload.frequency_penalty = 0.30;
       }
       if (useJsonFormat) {
         bodyPayload.response_format = { type: 'json_object' };
@@ -628,7 +630,9 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
             responseMimeType: 'application/json',
             responseSchema,
             safetySettings: STORY_GEMINI_SAFETY_SETTINGS,
-            maxOutputTokens: thinkingLevel ? Math.max(req.maxOutputTokens, 1600) : req.maxOutputTokens,
+            temperature: req.language === 'english' ? 0.92 : 0.86,
+            topP: 0.95,
+            maxOutputTokens: thinkingLevel ? Math.max(req.maxOutputTokens, 1750) : req.maxOutputTokens,
             abortSignal: controller.signal,
           };
           if (thinkingLevel) {
@@ -805,7 +809,9 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
           responseMimeType: 'application/json',
           responseSchema,
           safetySettings: STORY_GEMINI_SAFETY_SETTINGS,
-          maxOutputTokens: thinkingLevel ? Math.max(req.maxOutputTokens, 1600) : req.maxOutputTokens,
+          temperature: req.language === 'english' ? 0.92 : 0.86,
+          topP: 0.95,
+          maxOutputTokens: thinkingLevel ? Math.max(req.maxOutputTokens, 1750) : req.maxOutputTokens,
           abortSignal: controller.signal,
         };
         if (thinkingLevel) {
@@ -1603,7 +1609,7 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
         params.abortSignal,
         params.timeoutMs
       );
-      const resolvedTemperature = params.language && params.language !== 'english' ? 0.56 : 0.65;
+      const resolvedTemperature = params.language && params.language !== 'english' ? 0.70 : 0.82;
 
       const runForModel = async (modelId: string) => {
         const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(creds.accountId)}/ai/run/${modelId}`;
@@ -1618,8 +1624,9 @@ export class CloudflareProviderAdapter implements AiProviderAdapter {
               { role: 'system', content: params.systemInstruction },
               { role: 'user', content: params.userPrompt },
             ],
-            max_tokens: Math.min(Math.max(params.maxTokens, 550), 1000),
+            max_tokens: Math.min(Math.max(params.maxTokens, 600), 1150),
             temperature: resolvedTemperature,
+            top_p: 0.92,
           }),
           signal: controller.signal,
         });

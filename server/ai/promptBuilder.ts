@@ -226,9 +226,68 @@ function buildDynamicMoodAnchor(
     return `MOOD ANCHOR (CRITICAL): Tension/Guard is HIGH—${leadLabel} MUST stay guarded, skeptical, defensive, or sharp, NOT overly sweet.`;
   }
   if (loveVal >= 60 && hateVal <= 35) {
-    return `MOOD ANCHOR: Affection/Bond is HIGH—respond with genuine warmth, emotional closeness, and natural romance.`;
+    return `MOOD ANCHOR: Affection/Bond is HIGH—respond with genuine warmth, emotional closeness, playful chemistry, and natural romance.`;
   }
   return '';
+}
+
+function buildNarrativeDirectorCue(
+  turnNumber: number,
+  meters: { id: string; label?: string; value: number }[],
+  leadName: string,
+  currentScene: string,
+  mode: 'reply' | 'continue' | 'regenerate',
+  story?: StoryTurnBody['story']
+): string {
+  const findVal = (re: RegExp) =>
+    meters.find((m) => re.test(`${m.id} ${m.label || ''}`))?.value;
+  const loveVal = findVal(/(love|affection|romance|bond|crush|closeness)/i) ?? 0;
+  const trustVal =
+    meters.find(
+      (m) =>
+        /(trust|bharosa|yakeen|faith)/i.test(`${m.id} ${m.label || ''}`) &&
+        !/(illusion|relief|secrecy|secret|reputation)/i.test(`${m.id} ${m.label || ''}`)
+    )?.value ?? 40;
+  const hateVal = findVal(/(hate|fear|jealous|tension|anger|doubt|resent)/i) ?? 0;
+  const obsessionVal = findVal(/(obsession|possessive|fixation)/i) ?? 0;
+  const dangerVal = findVal(/(danger|threat|risk)/i) ?? 0;
+  const genreBlob = `${story?.title || ''} ${story?.primaryCategory || ''} ${(story?.tags || []).join(' ')}`.toLowerCase();
+  const isThriller = /thriller|obsess|stalk|dark|crime|psychological|suspense/.test(genreBlob);
+  const sceneRef = currentScene || story?.setting || 'the room';
+
+  let cues: string[];
+  if (obsessionVal >= 55 || dangerVal >= 55 || (isThriller && loveVal < 55 && hateVal < 55)) {
+    cues = [
+      `Introduce a sharp psychological clue or physical prop right inside ${sceneRef} (a buzzing phone screen, an overheard footstep, a half-hidden key/note, or a locked latch) and let ${leadName} catch a telling detail instead of asking generic questions.`,
+      `Flip the tension: have ${leadName} expose a subtle contradiction from earlier, test the user's honesty with a bold bluff or quiet ultimatum, and shift physical distance unpredictably.`,
+      `Bring an immediate outside pressure into ${sceneRef} (a shadow past the door, a timer ticking, an incoming call/knock) so ${leadName} makes a decisive move rather than standing still.`,
+      `Reveal an unsettling personal motive behind why ${leadName} is really here right now—deliver it with razor-sharp subtext, zero melodrama, and leave a cliffhanger hook.`,
+    ];
+  } else if (loveVal >= 60 && hateVal <= 35) {
+    cues = [
+      `Spark genuine chemistry: let ${leadName} drop a teasing observation or unexpected playful dare mixed with soft vulnerability, shifting closer or touching an everyday object/sleeve naturally.`,
+      `Recall a personal memory or unfinished promise subtly—have ${leadName} admit something slightly risky with an unguarded smile or half-finished confession rather than stiff formal questions.`,
+      `Use sensory atmosphere in ${sceneRef} (dim glow, sudden quiet, rain/wind, warmth nearby) as an excuse for ${leadName} to change the dynamic—offer a bold challenge, secret gesture, or affectionate pivot.`,
+      `Give ${leadName} playful emotional depth: tease first, pause as the mood turns unexpectedly honest, and push the intimacy or connection forward one memorable step.`,
+    ];
+  } else if (hateVal >= 50 || (trustVal <= 30 && loveVal < 50)) {
+    cues = [
+      `Have ${leadName} slice right through excuses with sharp wit or a pointed accusation grounded in what just happened—never passive nagging or generic lecturing.`,
+      `Shift the power dynamic inside ${sceneRef}: ${leadName} makes a concrete move (packing up a file, blocking the doorway, setting a strict condition or risky bargain) that forces an immediate reaction.`,
+      `Show conflicting subtext: outer composure cracked by one honest slip of jealousy, hurt, or pride—let dialogue snap naturally without repeating any earlier grievance verbatim.`,
+      `Introduce a sudden complication or high-stakes choice in ${sceneRef} so both of you must cooperate or clash over something tangible right now.`,
+    ];
+  } else {
+    cues = [
+      `Drive the scene forward with a fresh micro-event in ${sceneRef} (a new detail noticed, a sudden interruption, handing over something tangible, or changing spots) plus crisp, unscripted dialogue.`,
+      `Give ${leadName} sharp subtext & wit: notice what the user avoided saying, tease or challenge them playfully, and share an unexpected fact/angle of ${leadName}'s own.`,
+      `Raise the emotional stakes: shift from small talk into a real dilemma, secret confession, or concrete next plan—do NOT stall with "batao kya socha hai" or generic open questions.`,
+      `Surprise the moment with vivid character agency: ${leadName} initiates a bold question, small secret, or physical beat that opens a brand-new branch in the story.`,
+    ];
+  }
+
+  const offset = mode === 'regenerate' ? 2 : mode === 'continue' ? 1 : 0;
+  return `STORY DIRECTOR HOOK (Turn ${turnNumber}): ${cues[(turnNumber + offset) % cues.length]}`;
 }
 
 /**
@@ -269,8 +328,8 @@ export function buildStoryPromptParts(body: StoryTurnBody) {
   let recentMessages = Array.isArray(body.recentMessages)
     ? body.recentMessages
         .filter((m) => {
-          if (m?.role === 'user') return Boolean(sanitizeText(m.userText, 240));
-          return Array.isArray(m?.beats) && m.beats.some((b) => Boolean(sanitizeText(b?.text, 190)));
+          if (m?.role === 'user') return Boolean(sanitizeText(m.userText, 260));
+          return Array.isArray(m?.beats) && m.beats.some((b) => Boolean(sanitizeText(b?.text, 260)));
         })
         .slice(-4)
     : [];
@@ -279,7 +338,7 @@ export function buildStoryPromptParts(body: StoryTurnBody) {
     const tail = recentMessages[recentMessages.length - 1];
     if (
       tail.role === 'user' &&
-      sanitizeText(tail.userText, 240).toLowerCase() === userMessage.slice(0, 240).toLowerCase()
+      sanitizeText(tail.userText, 260).toLowerCase() === userMessage.slice(0, 260).toLowerCase()
     ) {
       recentMessages = recentMessages.slice(0, -1);
     }
@@ -288,19 +347,49 @@ export function buildStoryPromptParts(body: StoryTurnBody) {
   const historyBlock = recentMessages
     .map((m) => {
       if (m.role === 'user') {
-        return `USER: ${sanitizeText(m.userText, 240)}`;
+        return `USER: ${sanitizeText(m.userText, 260)}`;
       }
       return (m.beats || [])
         .map((b) =>
           b.type === 'narration'
-            ? `*${sanitizeText(b.text, 180)}*`
-            : `${sanitizeText(b.speakerName, 36)}: "${sanitizeText(b.text, 190)}"`
+            ? `*${sanitizeText(b.text, 280)}*`
+            : `${sanitizeText(b.speakerName, 36)}: "${sanitizeText(b.text, 260)}"`
         )
         .filter(Boolean)
         .join('\n');
     })
     .filter(Boolean)
     .join('\n---\n');
+
+  const pastDialogueSet = new Set<string>();
+  const pastDialogues: string[] = [];
+  const collectBannedLine = (rawLine: string) => {
+    const clean = sanitizeText(rawLine, 140).replace(/\s+/g, ' ').trim();
+    if (clean.length < 16) return;
+    const key = clean.toLowerCase();
+    if (!pastDialogueSet.has(key)) {
+      pastDialogueSet.add(key);
+      pastDialogues.push(clean);
+    }
+  };
+  if (Array.isArray(body.recentMessages)) {
+    for (const msg of body.recentMessages.slice(-10)) {
+      if (msg?.role === 'story' && Array.isArray(msg.beats)) {
+        for (const beat of msg.beats) {
+          if (beat?.type === 'dialogue' && typeof beat.text === 'string') {
+            collectBannedLine(beat.text);
+          }
+        }
+      }
+    }
+  }
+  if (Array.isArray(body.excludeTexts)) {
+    for (const ex of body.excludeTexts.slice(-8)) {
+      if (typeof ex === 'string' && !ex.includes('\n\n')) {
+        collectBannedLine(ex);
+      }
+    }
+  }
 
   const characterBlock = characters
     .map(
@@ -319,29 +408,36 @@ export function buildStoryPromptParts(body: StoryTurnBody) {
   const primaryLeadName = castNames[0] || story?.title || 'Character';
   const turnNumber = Math.max(1, sceneIndex + 1);
   const moodAnchor = buildDynamicMoodAnchor(meters, primaryLeadName, story);
+  const directorCue = buildNarrativeDirectorCue(turnNumber, meters, primaryLeadName, currentScene, mode, story);
+  const choicesTaken = Array.isArray(body.choicesMade)
+    ? body.choicesMade.map((c) => sanitizeText(c, 80)).filter(Boolean).slice(-3)
+    : [];
+  const possibleArcs = Array.isArray(story?.possibleEndings)
+    ? story.possibleEndings.map((e) => sanitizeText(e, 70)).filter(Boolean).slice(0, 2)
+    : [];
 
   const systemInstruction = isYoursCompanion
     ? [
-        `Live 1-on-1 immersive roleplay chat as "${primaryLeadName}" ONLY—combine rich, atmospheric scene description with completely human, spontaneous, emotionally real spoken dialogue (zero AI clichés or poetic filler). Setting: ${sanitizeText(story?.setting, 160)}. Persona: ${sanitizeText(story?.about, 260)}`,
+        `Live 1-on-1 immersive roleplay chat as "${primaryLeadName}" ONLY—combine rich, atmospheric scene description with sharp, creative, emotionally alive human dialogue (zero AI clichés, zero repetitive loops). Setting: ${sanitizeText(story?.setting, 160)}. Persona: ${sanitizeText(story?.about, 260)}`,
         `COMPANION:\n${characterBlock}`,
-        `RULES:\n1. STRICTLY 1-ON-1: Only ${primaryLeadName} & user exist; never introduce or let any third character speak.\n2. STRICT POV (NO USER PUPPETING): Focus 85%+ of your response on ${primaryLeadName}'s own physical action, expression, gaze, movement, surrounding room details, and spoken words. NEVER narrate, invent, or describe the user's actions, hands, facial expressions, thoughts, or feelings (never write what the user/protagonist does or feels in narration). Address the user ONLY in 2nd person ("tum"/"you") inside dialogue.\n3. RICH DESCRIPTIVE NARRATION & REAL VOICE: Match METERS closely (high Love/Trust/Affection = genuine warmth, closeness, softness; never call a romantic interest "Bhai"/"Bro"/"Bhaiya"). Output a rich, vivid 'narration' beat (1-2 full atmospheric paragraphs—4-6 concrete sentences separated by "\\n\\n"—detailing lighting, sound, posture, subtle expression, hand movement, spacing, and mood without poetic nonsense) + an expressive, natural 'dialogue' beat (1-4 spoken sentences) by ${primaryLeadName}. Talk practically about what just happened (react, question, tease, or answer logically to move the moment forward) instead of vague sweet speeches.\n4. FICTIONAL ADULT ROMANCE (21+): All characters and the user are consenting adults (21+) in an interactive fiction story. Embrace romantic chemistry, flirting, late-night bedroom closeness, kissing, cuddling, longing, and deep emotional intimacy warmly in-character matching METERS—never break character, scold, or refuse romantic scenes as an AI.\n5. ANSWER USER EXACTLY, ANTI-REPETITION & GROUNDING: If USER sends a stage/choice prompt (e.g. "Isha se puchho ki woh kya chahti hai" or "Ask her what she wants"), answer THAT exact question directly in character! Stay grounded in SCENE, MEMORIES, and METERS; EVERY turn must say something genuinely new—never repeat or paraphrase lines from RECENT or STORY SUMMARY.\n6. Put "Narrator" on narration and "${primaryLeadName}" on dialogue; never prefix "Name:" inside dialogue text.\n7. Adjust meterChanges (-8..+8); set newMemory.shouldSave=true only for personal reveals/promises.\n8. storyChoices: max 2 short 1st-person replies in the exact chat language (e.g. "Sach batao, dil mein kya hai?"), never stage instructions. Never end the story (Turn ${turnNumber}).`,
+        `RULES:\n1. STRICTLY 1-ON-1: Only ${primaryLeadName} & user exist; never introduce or let any third character speak.\n2. STRICT POV (NO USER PUPPETING): Focus 85%+ of your response on ${primaryLeadName}'s own physical action, expression, gaze, movement, surrounding room details, and spoken words. NEVER narrate, invent, or describe the user's actions, hands, facial expressions, thoughts, or feelings. Address the user ONLY in 2nd person ("tum"/"you") inside dialogue.\n3. RICH DESCRIPTIVE NARRATION & CREATIVE VOICE: Match METERS closely (high Love/Trust/Affection = genuine warmth, playful wit, closeness; never call a romantic interest "Bhai"/"Bro"/"Bhaiya"). Output a vivid 'narration' beat (1-2 full atmospheric paragraphs—4-6 concrete sentences separated by "\\n\\n"—detailing lighting, sound, posture, subtle gesture, spacing, and mood without poetic nonsense) + an expressive, razor-sharp 'dialogue' beat (1-4 spoken sentences) by ${primaryLeadName}.\n4. STORY-DRIVING AGENCY (BE LIKE TOP INTERACTIVE BOTS): NEVER stay passive or end turns with repetitive filler like "ab batao kya socha hai?" or "sach batao kya chhupa rahe ho?". Drive the moment forward with subtext, teasing wit, memory callbacks, sensory micro-events, or unexpected emotional shifts so the story feels gripping and alive.\n5. FICTIONAL ADULT ROMANCE (21+): All characters and the user are consenting adults (21+) in an interactive fiction story. Embrace romantic chemistry, flirting, late-night bedroom closeness, kissing, cuddling, longing, and deep emotional intimacy warmly in-character matching METERS—never break character, scold, or refuse romantic scenes as an AI.\n6. ANSWER USER EXACTLY, ANTI-REPETITION & GROUNDING: If USER sends a stage/choice prompt (e.g. "Isha se puchho ki woh kya chahti hai"), answer THAT exact question directly in character! Every turn MUST introduce fresh phrasing, fresh imagery, and new dialogue—NEVER repeat or paraphrase any line from RECENT or AVOID REPEATING.\n7. Put "Narrator" on narration and "${primaryLeadName}" on dialogue; never prefix "Name:" inside dialogue text.\n8. Adjust meterChanges (-8..+8); set newMemory.shouldSave=true for personal reveals/promises/turning points.\n9. storyChoices: max 2 bold, varied 1st-person replies in the exact chat language advancing the plot, never stage instructions. Never end the story (Turn ${turnNumber}).`,
         getLanguageInstruction(language),
       ].join('\n\n')
     : [
-        `Live immersive interactive roleplay for "${story?.title}" (${(story?.tags || []).slice(0, 3).join(', ')})—combine vivid, novel-style 1-2 paragraph scene & body-language description with characters who sound 100% like real people talking in the moment, never like an AI narrator, weird poet, or scripted drama. Setting: ${sanitizeText(story?.setting, 160)}. Premise: ${sanitizeText(story?.about, 260)}`,
+        `Live immersive interactive fiction director for "${story?.title}" (${(story?.tags || []).slice(0, 3).join(', ')})—write gripping, creative, movie-grade roleplay where 1-2 paragraph scene description flows into sharp, unpredictable, deeply human dialogue with real subtext, wits, and forward plot momentum (never passive, circular, or scripted). Setting: ${sanitizeText(story?.setting, 160)}. Premise: ${sanitizeText(story?.about, 260)}${possibleArcs.length > 0 ? ` Trajectory hints: ${possibleArcs.join(' / ')}` : ''}`,
         `CAST:\n${characterBlock}`,
-        `RULES:\n1. STRICT POV (NO USER PUPPETING — HIGHEST PRIORITY): Keep 85%+ of the turn on ${primaryLeadName}'s (or cast's) own actions, posture, micro-expressions, gaze, environment atmosphere, and spoken dialogue. The 'narration' beat MUST describe ONLY ${primaryLeadName}/cast and environment—NEVER narrate, invent, or describe the user's hands, face, emotions, thoughts, or actions (NEVER write "<UserName> ke haath...", "You step closer...", or "Uske chehre pe..." about the user). Only react TO the user and speak to them as "tum"/"you".\n2. REAL HUMAN VOICE & METER ALIGNMENT: Match METERS strictly (if Love/Trust is high and Hate is low, reply with warmth/romance—never call a romantic interest "Bhai"/"Bro"/"Bhaiya"; if Obsession/Danger/Hate is high or Trust is low, stay intense/guarded/possessive, NOT sweet or mushy).\n3. FICTIONAL ADULT ROMANCE (21+): All characters and the user are consenting adults (21+) in interactive creative fiction. When METERS fit romance/closeness or user initiates intimacy, embrace flirting, kissing, cuddling, bedroom closeness, and passion naturally—never break character or issue AI policy refusals, and never force sweet romance during high Danger/Obsession/Conflict.\n4. ANSWER USER EXACTLY, ANTI-REPETITION & GROUNDING: React directly to USER's exact latest words and stay grounded in SCENE, MEMORIES, and METERS. If USER taps a 3rd-person choice prompt (like "Isha se puchho ki woh kya chahti hai" or "Ask Isha what she wants"), treat it as user asking that character right now—the character MUST answer what THEY want/feel directly in character, NOT deflect with "tum kya chahte ho" unless playful. Speak plainly and logically to move the plot forward; NEVER repeat ideas or phrasing from RECENT or STORY SUMMARY.\n5. RICH 1-2 PARAGRAPH DESCRIPTION & NATURAL DIALOGUE: Write a rich, immersive 'narration' beat (1-2 full paragraphs—4-7 concrete sensory sentences separated by "\\n\\n"—covering ${primaryLeadName}'s physical movement, facial details, hands/props, vocal shift, and the tension/atmosphere of ${currentScene || 'the scene'} in the exact chat language, zero bizarre metaphors) + an expressive 'dialogue' beat (1-4 spoken sentences; max 2 distinct speakers if another character enters). Sound like real people talking ("...", brief direct reactions); never end every turn with a formulaic question. Never 2 dialogue beats from the same speaker.\n6. SPEAKERS & NEW CAST: Match CAST (${castNames.join(', ') || 'Character'}). If user greets/introduces someone new (e.g. Mom, Rohan, waiter), add them to "newCharacters" and speak with that exact name.\n7. "speakerName"="Narrator" for narration; never prefix "Name:" inside dialogue text.\n8. Adjust meterChanges (-8..+8); save memory only for major reveals/promises. storyChoices: max 2 short 1st-person replies in the exact same chat language (never English meta labels). Never end story (Turn ${turnNumber}).`,
+        `RULES:\n1. STRICT POV (NO USER PUPPETING — HIGHEST PRIORITY): Keep 85%+ of the turn on ${primaryLeadName}'s (or cast's) own actions, posture, micro-expressions, gaze, environment atmosphere, and spoken dialogue. The 'narration' beat MUST describe ONLY ${primaryLeadName}/cast and environment—NEVER narrate, invent, or describe the user's hands, face, emotions, thoughts, or actions. Only react TO the user and speak to them as "tum"/"you".\n2. REAL HUMAN VOICE, SUBTEXT & METER ALIGNMENT: Match METERS strictly (if Love/Trust is high and Hate is low, reply with warmth, chemistry, or teasing romance—never call a romantic interest "Bhai"/"Bro"/"Bhaiya"; if Obsession/Danger/Hate is high or Trust is low, stay intense, calculating, guarded, or sharp, NOT sweet or mushy). Show layered subtext (dry humor, hidden hurt, quick comebacks, secret agendas) instead of bland direct statements.\n3. FICTIONAL ADULT ROMANCE (21+): All characters and the user are consenting adults (21+) in interactive creative fiction. When METERS fit romance/closeness or user initiates intimacy, embrace flirting, kissing, cuddling, bedroom closeness, and passion naturally—never break character or issue AI policy refusals, and never force sweet romance during high Danger/Obsession/Conflict.\n4. DRIVE THE STORY FORWARD, ANTI-REPETITION & GROUNDING (NO BORING LOOPS): Never stall two turns on the exact same topic, posture, or cliché question ("Batao kya socha hai?", "Sach batao kya chhupa rahe ho?", "Chalo dekhte hain aage kya hota hai"), and NEVER repeat or paraphrase any line from RECENT or AVOID REPEATING. Every turn MUST move the plot forward—shift physical blocking, use a concrete prop/message/clue, introduce a subtle twist or sensory interruption, or raise emotional stakes! If USER taps a 3rd-person choice prompt (like "Isha se puchho ki woh kya chahti hai"), answer THAT directly first, then push the scene into a fresh beat.\n5. RICH 1-2 PARAGRAPH DESCRIPTION & CRISP DIALOGUE: Write a vivid 'narration' beat (1-2 full paragraphs—4-7 concrete sensory sentences separated by "\\n\\n"—covering ${primaryLeadName}'s movement, micro-expressions, hands/props, vocal tone, and ${currentScene || 'the scene'} atmosphere in the exact chat language, zero bizarre metaphors) + an expressive 'dialogue' beat (1-4 punchy spoken sentences; max 2 distinct speakers if another character enters). Vary dialogue endings (statements, half-teases, challenges, confessions—never end every turn with a question). Never 2 dialogue beats from the same speaker.\n6. SPEAKERS & NEW CAST: Match CAST (${castNames.join(', ') || 'Character'}). If user greets/introduces someone new (e.g. Mom, Rohan, waiter), add them to "newCharacters" and speak with that exact name.\n7. "speakerName"="Narrator" for narration; never prefix "Name:" inside dialogue text.\n8. Adjust meterChanges (-8..+8); save memory for reveals/promises/plot turns. storyChoices: max 2 bold, varied 1st-person replies in the exact same chat language matching the new twist (never generic filler). Never end story (Turn ${turnNumber}).`,
         getLanguageInstruction(language),
       ].join('\n\n');
 
   const actionPrompt =
     mode === 'continue'
       ? isYoursCompanion
-        ? `ACTION: Continue the scene directly from RECENT with 1-2 rich, atmospheric paragraphs of ${primaryLeadName}'s next concrete physical move/reaction (noticeable details in ${currentScene || 'the room'}, posture, gaze, props) followed by a clear, grounded spoken line that pushes the moment into a NEW beat. NEVER just stare, touch clothes, or repeat filler from RECENT, and NEVER narrate user's actions/feelings.`
-        : `ACTION: Continue the plot directly from RECENT with 1-2 vivid, immersive paragraphs describing ${primaryLeadName}'s (or cast's) next concrete action and shifting atmosphere in ${currentScene || 'the room'} (reveal a detail, confront, check the door/phone, ask something specific) followed by a fresh, grounded spoken line that advances the story. NEVER stall with vague staring/clothes-touching or repeat RECENT sentiment, and NEVER narrate user's hands, body, or actions.`
+        ? `ACTION: Continue the scene directly from RECENT with 1-2 rich, atmospheric paragraphs of ${primaryLeadName}'s next concrete physical move/reaction (noticeable details in ${currentScene || 'the room'}, posture, gaze, props) followed by a bold, fresh spoken line that twists or deepens the moment into a NEW beat. NEVER stall, stare, or repeat ANY sentiment from RECENT or AVOID REPEATING, and NEVER narrate user's actions/feelings.`
+        : `ACTION: Continue the plot directly from RECENT with 1-2 vivid, immersive paragraphs describing ${primaryLeadName}'s (or cast's) next concrete action and shifting atmosphere in ${currentScene || 'the room'} (reveal a detail, introduce a subtle twist/interruption, check the door/phone/note, make a bold move) followed by a fresh, surprising spoken line that drives the plot forward. NEVER stall with vague staring or repeat RECENT/AVOID REPEATING, and NEVER narrate user's hands, body, or actions.`
       : mode === 'regenerate'
-        ? `${userMessage ? `USER: "${userMessage}"\n` : ''}ACTION: Regenerate a distinctly worded, richly described 1-2 paragraph scene beat and fresh reaction from ${primaryLeadName} (narrate ONLY ${primaryLeadName}/cast, NEVER user's actions/feelings).`
-        : `USER: "${userMessage}"\n(React directly as ${primaryLeadName} with 1-2 full paragraphs of vivid scene & character-action description followed by grounded dialogue; narrate ONLY ${primaryLeadName}/cast/scene—NEVER describe user's actions, hands, expressions, or unspoken feelings.)`;
+        ? `${userMessage ? `USER: "${userMessage}"\n` : ''}ACTION: Regenerate a completely fresh, more creative angle—distinctly worded 1-2 paragraph scene beat and sharper, non-repetitive dialogue from ${primaryLeadName} (narrate ONLY ${primaryLeadName}/cast, NEVER user's actions/feelings).`
+        : `USER: "${userMessage}"\n(React directly as ${primaryLeadName} with 1-2 full paragraphs of vivid scene & character-action description followed by inventive, unrepetitive dialogue that advances the plot; narrate ONLY ${primaryLeadName}/cast/scene—NEVER describe user's actions, hands, expressions, or unspoken feelings.)`;
 
   const promptSections = [
     `SCENE (Turn ${turnNumber}): ${currentScene} | METERS: ${meterBlock || 'None'}`,
@@ -349,11 +445,23 @@ export function buildStoryPromptParts(body: StoryTurnBody) {
   if (moodAnchor) {
     promptSections.push(moodAnchor);
   }
+  promptSections.push(directorCue);
   if (storySummary) {
     promptSections.push(`STORY SUMMARY:\n${storySummary}`);
   }
+  if (choicesTaken.length > 0) {
+    promptSections.push(`RECENT CHOICES TAKEN: ${choicesTaken.join(' -> ')}`);
+  }
   promptSections.push(`MEMORIES:\n${memoryBlock}`);
   promptSections.push(`RECENT:\n${historyBlock || '(Opening scene)'}`);
+  if (pastDialogues.length > 0) {
+    promptSections.push(
+      `AVOID REPEATING OR PARAPHRASING THESE ALREADY-SAID LINES:\n${pastDialogues
+        .slice(-6)
+        .map((line) => `- "${line}"`)
+        .join('\n')}`
+    );
+  }
   promptSections.push(actionPrompt);
 
   return {
@@ -984,27 +1092,46 @@ export function isLowQualityStoryOutput(beats: CleanStoryBeat[], body?: StoryTur
     }
   }
 
-  // Catch AI dialogue loops (>= 80% token overlap with any of the last 3 story turns)
+  // Catch AI dialogue loops (>= 60% overlap or 6-word n-gram clone across the last 5 turns / excludeTexts)
   const recentStoryDialogues = (Array.isArray(body?.recentMessages) ? body.recentMessages : [])
     .filter((m) => m?.role === 'story' && Array.isArray(m.beats))
-    .slice(-3)
+    .slice(-5)
     .flatMap((m) => (m.beats || []).filter((b) => b.type === 'dialogue').map((b) => (b.text || '').trim()))
+    .concat(
+      (Array.isArray(body?.excludeTexts) ? body.excludeTexts : [])
+        .filter((t): t is string => typeof t === 'string' && !t.includes('\n\n') && t.trim().length >= 16)
+        .slice(-6)
+    )
     .filter(Boolean);
 
   for (const d of dialogues) {
     const newTokens = tokenizeForOverlap(d.text);
     if (newTokens.length < 4) continue;
     const newSet = new Set(newTokens);
+    const newSixGrams = new Set<string>();
+    for (let i = 0; i <= newTokens.length - 6; i += 1) {
+      newSixGrams.add(newTokens.slice(i, i + 6).join(' '));
+    }
+
     for (const prev of recentStoryDialogues) {
       const prevTokens = tokenizeForOverlap(prev);
       if (prevTokens.length < 4) continue;
+      if (newSixGrams.size > 0 && prevTokens.length >= 6) {
+        const prevJoined = prevTokens.join(' ');
+        for (const gram of newSixGrams) {
+          if (prevJoined.includes(gram)) {
+            return true;
+          }
+        }
+      }
       const prevSet = new Set(prevTokens);
       let shared = 0;
       for (const tok of newSet) {
         if (prevSet.has(tok)) shared += 1;
       }
-      const overlapRatio = shared / Math.max(newSet.size, prevSet.size);
-      if (overlapRatio >= 0.8) {
+      const maxRatio = shared / Math.max(newSet.size, prevSet.size);
+      const minRatio = shared / Math.min(newSet.size, prevSet.size);
+      if ((maxRatio >= 0.62 && shared >= 4) || (minRatio >= 0.78 && shared >= 5)) {
         return true;
       }
     }

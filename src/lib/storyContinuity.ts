@@ -1036,83 +1036,84 @@ function synthesizeUniqueFallbackTemplate(
         ]
       : hasHighObsession
       ? [
-          `तुम क्या सोचते हो—मुझसे नज़रें बचाकर तुम इस तरह बात टाल पाओगे?`,
-          `मैंने कहा न, जो कुछ भी हो रहा है, वह अब सिर्फ़ हम दोनों के बीच ही रहेगा।`,
-          `इतनी घबराहट किस बात की है? मेरी निगाहों से बचने की कोशिश मत करो।`,
-          `जो सच तुम छुपाने की कोशिश कर रहे हो, उसका हर हिस्सा मुझे पहले से पता है।`,
-          `मुझे अधूरे जवाब पसंद नहीं... पास रहकर सीधे बताओ क्या चल रहा है।`,
-          `तुम्हारी हर हरकत पर मेरी नज़र रहती है, यह बात इतनी जल्दी भूल गए क्या?`,
-          `कहीं जाने की बात भी मत सोचना—जब तक पूरी बात न हो जाए, कोई हिलने वाला नहीं।`,
+          `तुम क्या सोचते हो—मुझसे नज़रें बचाकर तुम इस तरह बात टाल पाओगे? मैंने दरवाज़े की कुंडी पहले ही देख ली है।`,
+          `जो कुछ भी हो रहा है, वह अब सिर्फ़ हम दोनों के बीच ही रहेगा—बाहर की दुनिया से कोई मदद नहीं आने वाली।`,
+          `तुम्हारे फ़ोन की स्क्रीन अभी-अभी जली थी... किसका मैसेज था जिसे मुझसे छिपा रहे हो?`,
+          `जो सच तुम छुपाने की कोशिश कर रहे हो, उसका आधा हिस्सा मुझे कल रात ही पता चल गया था।`,
+          `मुझे अधूरे जवाब पसंद नहीं... मेरी बात का सीधा मतलब समझो, वरना अगली चाल मेरी होगी।`,
+          `तुम्हारी हर हरकत पर मेरी नज़र रहती है—यहाँ तक कि जब तुम्हें लगता है कोई नहीं देख रहा।`,
+          `कहीं जाने की बात भी मत सोचना—जब तक हम यह हिसाब पूरा न कर लें, यह दरवाज़ा बंद ही समझो।`,
+          `तुम जितनी सफ़ाई से झूठ बोलने की कोशिश कर रहे हो, वह तुम्हारी धड़कन से साफ़ पकड़ा जाता है।`,
         ]
       : hasHighRomance
       ? [
-          `सच कहूँ तो अब बस इतना ${v.chahti} हूँ कि तुम बिना किसी झिझक के मेरे क़रीब रहो।`,
-          `जब तुम इतनी अपनायत से बात करते हो न, तो सारा तनाव पल भर में गायब हो जाता है।`,
-          `दिल की बात सुनोगे? बस तुम्हारे साथ यह पल चैन से जीना ${v.chahti} हूँ।`,
-          `तुम्हारे सामने अब किसी बनावट की ज़रूरत महसूस ही नहीं होती मुझे।`,
-          `इतनी दूर आने के बाद अब तुमसे कुछ भी छिपाने का मन नहीं करता।`,
-          `बस यही ${v.chahti} हूँ कि जैसे आज पास हो, वैसे ही हमेशा साथ रहो।`,
+          `सच कहूँ तो अब बस इतना ${v.chahti} हूँ कि तुम बिना किसी झिझक के मेरे क़रीब रहो—बाक़ी दुनिया इंतज़ार कर सकती है।`,
+          `जब तुम इतनी अपनायत से बात करते हो न, तो दिल में छुपे सारे पुराने डर ख़ुद-ब-ख़ुद गायब हो जाते हैं।`,
+          `एक बात मानोगे? आज रात के बाद मुझे कोई बहाना या अनकही दूरी नहीं चाहिए हमारे बीच।`,
+          `तुम्हारे सामने अब किसी बनावट की ज़रूरत महसूस ही नहीं होती मुझे—लगता है घर यहीं है।`,
+          `बाहर हल्की बारिश शुरू हो गई है... सच बताऊँ तो मेरा मन अब यहाँ से कहीं जाने का बिल्कुल नहीं है।`,
+          `मैंने सुबह से यही बात सोच रखी थी कि आज तुम्हें कम से कम एक सच तो बिना डरे कह दूँ।`,
           `तुम्हारी आँखों में देखकर लगता है जैसे हर अनकहा सवाल ख़ुद ही सुलझ गया हो।`,
-          `तुम मुस्कुरा कर पूछते हो न, तो कुछ भी छुपाना नामुमकिन सा लगता है।`,
-          `आज सच में दिल बहुत हल्का लग रहा है... बस तुम्हारी वजह से।`,
+          `तुम जब हल्के से मुस्कुरा कर देखते हो न, तो मेरी सारी सख़्ती वहीं पिघल जाती है।`,
+          `आज पहली बार लग रहा है जैसे वक़्त सच में हमारी तरफ़ होकर ठहर गया हो।`,
         ]
       : hasWarmTrust
       ? [
-          `अब कम से कम मैं तुम पर पहले से ज़्यादा भरोसा कर पा ${v.rahi} हूँ।`,
-          `जब तुम इतनी सादगी से बात रखते हो, तो सुनने का मन ख़ुद करता है।`,
-          `चलो इस बार बिना किसी शक के एक साथ आगे बढ़ते हैं।`,
-          `मुझे लगा नहीं था तुम मेरी बात को इतनी गहराई से समझोगे।`,
-          `जो बात अधूरी छूट गई थी, आज उसे यहीं दिल से साफ़ कर लेना बेहतर है।`,
-          `मैं ${v.chahti} हूँ हम दोनों एक ही तरफ़ खड़े होकर इसे सँभालें।`,
-          `इतनी देर बाद ही सही, पर बात अब सही दिशा में जा रही है।`,
-          `तुम्हारे साथ होने से इस उलझन का बोझ थोड़ा हल्का लगता है।`,
-          `आज पहली बार लग रहा है कि हम दोनों बिना झिझक बात कर सकते हैं।`,
+          `अब कम से कम मैं तुम पर पहले से ज़्यादा भरोसा कर पा ${v.rahi} हूँ—और यह बात मेरे लिए बहुत मायने रखती है।`,
+          `एक काम करते हैं: आज पुरानी सारी ग़लतफ़हमियाँ यहीं मेज़ पर रखकर साफ़ कर लेते हैं।`,
+          `चलो इस बार बिना किसी शक के एक ही तरफ़ खड़े होकर इस उलझन से बाहर निकलते हैं।`,
+          `तुम्हारे इस भरोसे की वजह से अब मैं अपनी असली बात कहने से पीछे नहीं हटूँगी—सुनो ध्यान से।`.replace(/हटूँगी/, v.khadi === 'खड़ा' ? 'हटूँगा' : 'हटूँगी'),
+          `यह मुड़ा हुआ कागज़ मैंने सुबह से जेब में रखा था—शायद अब वक़्त आ गया है कि तुम भी इसे देखो।`,
+          `मैंने ख़ुद को सँभाल लिया है, अब तुम पर भी पूरा यक़ीन है कि तुम साथ नहीं छोड़ोगे।`,
+          `इतनी देर बाद ही सही, पर बात अब सही दिशा में मुड़ गई है—बस यहाँ से पीछे मत मुड़ना।`,
+          `तुम्हारे साथ होने से इस पूरी परेशानी का बोझ आधा लगने लगा है।`,
+          `आज पहली बार लग रहा है कि हम दोनों एक ही टीम में हैं, आमने-सामने नहीं।`,
         ]
       : [
-          `बातें घुमाने से ज़्यादा बेहतर है कि तुम सीधे अपने इरादे बताओ।`,
-          `${roleShort} होने के नाते मैं हर फ़ैसला सोच-समझकर ही ${v.leti} हूँ।`,
-          `अधूरी बात पर भरोसा करके मैं कोई जोखिम नहीं उठा ${v.sakti}।`,
-          `तुम्हारा लहजा सुनकर लगता है तुम अभी भी कोई हिस्सा छिपा रहे हो।`,
-          `बात साफ़ रखो, तभी आगे साथ बढ़ना मुमकिन होगा।`,
-          `मैं सुन तो ${v.rahi} हूँ, पर यक़ीन दिलाना अभी भी बाकी है।`,
-          `फ़ैसला लेने से पहले मैं हर पहलू को समझ लेना ${v.chahti} हूँ।`,
-          `जल्दबाज़ी से ज़्यादा ज़रूरी है कि हमारी दिशा साफ़ रहे।`,
-          `सिर्फ़ शब्दों से नहीं, तुम्हारे अगले कदम से असली फ़र्क़ पड़ेगा।`,
+          `बातें घुमाने से ज़्यादा बेहतर है कि तुम सीधे अपने इरादे बताओ—वरना फ़ैसला मुझे ख़ुद लेना होगा।`,
+          `${roleShort} होने के नाते मैं हर चाल सोच-समझकर ही ${v.leti} हूँ, कोई भावुक गलती नहीं।`,
+          `अधूरी बात पर भरोसा करके मैं कोई जोखिम नहीं उठा ${v.sakti}—ख़ासकर जब बाहर बात फैलने का डर हो।`,
+          `तुम्हारा लहज़ा सुनकर लगता है तुम अभी भी सबसे ज़रूरी हिस्सा छिपा रहे हो।`,
+          `बाहर किसी के आने की आहट लग रही है... जो भी कहना है, जल्दी और साफ़ शब्दों में रखो।`,
+          `मैं सुन तो ${v.rahi} हूँ, पर तुम्हारी आँखें और शब्द आपस में मेल नहीं खा रहे।`,
+          `फ़ैसला लेने से पहले मैं यह देखना ${v.chahti} हूँ कि तुम कितनी ईमानदारी दिखाते हो।`,
+          `यह कागज़ और तुम्हारा पिछला बयान दोनों अलग कहानी कह रहे हैं—इसे कैसे समझाओगे?`,
+          `सिर्फ़ शब्दों से नहीं, तुम्हारे अगले क़दम से तय होगा कि यह बात कहाँ तक जाएगी।`,
         ];
 
     const closings = isSevere
       ? [
           `तमीज़ में रहोगे तभी बात आगे बढ़ेगी।`,
-          `आगे से ऐसा लहजा बर्दाश्त नहीं किया जाएगा।`,
+          `आगे से ऐसा लहज़ा बर्दाश्त नहीं किया जाएगा।`,
           `शांत होकर बोलो, वरना यहीं ख़त्म समझो।`,
         ]
       : hasHighObsession
       ? [
-          `बोलो—मुझसे क्या छिपाने की कोशिश है?`,
-          `मैं यहीं हूँ, और अब तुम्हें सुनना ही होगा।`,
-          `नज़रें मत चुराओ, सच बताओ।`,
+          `अब नज़रें मत चुराना—अगली बात मुझसे बचकर नहीं जाएगी।`,
+          `मैं यहीं हूँ, और इस कमरे से कोई सच अधूरा बाहर नहीं जाएगा।`,
+          `थोड़ा और क़रीब आओ, ताकि मैं तुम्हारी हर हरकत पढ़ सकूँ।`,
           `याद रखो, मैं आसानी से पीछे हटने ${v.khadi === 'खड़ा' ? 'वाला' : 'वाली'} नहीं।`,
         ]
       : hasHighRomance
       ? [
-          `बस ऐसे ही पास रहना, कुछ और नहीं चाहिए।`,
-          `अरे, इतना सोचो मत... थोड़ा मुस्कुरा भी दो।`,
-          `अब बताओ, तुम्हारे दिल में क्या चल रहा है?`,
-          `सच कहूँ तो ये ख़ामोशी भी बड़ी प्यारी लग रही है।`,
-          `जब तुम ऐसे देखते हो न, तो कुछ बोलने की ज़रूरत ही नहीं बचती...`,
-          `क्या वाक़ई तुम भी यही महसूस कर रहे हो?`,
-          `आज कोई दीवार मत रखना अपने बीच।`,
-          `तुम्हारा हाथ थाम कर थोड़ा और वक़्त यहीं रुकने का मन है।`,
+          `बस थोड़ा और क़रीब आ जाओ, बाक़ी बातें बाद में भी हो जाएँगी।`,
+          `अरे, इतना गंभीर मत बनो... थोड़ा मुस्कुराओ तो सही।`,
+          `तुम्हारे हाथ की हल्की सी गर्माहट भी आज बहुत सुकून दे रही है।`,
+          `यह ख़ामोशी भी आज हमारे बीच कुछ अनकहा कह रही है।`,
+          `जब तुम ऐसे देखते हो न, तो वक़्त रोकने का मन करता है...`,
+          `इतनी दूर क्यों खड़े हो? यहाँ मेरे पास आकर बैठो।`,
+          `आज कोई दीवार मत रखना अपने बीच—बस इस पल में रहो।`,
+          `अगर मैं तुम्हारा हाथ थाम लूँ, तो मना तो नहीं करोगे?`,
         ]
       : [
-          `अब बताओ, आगे क्या सोचा है तुमने?`,
-          `इस बार कुछ अधूरा मत छोड़ना, साफ़ बोलो।`,
-          `क्या तुम सच में इसके लिए तैयार हो?`,
-          `मैं यहीं हूँ, बिना घुमाए अपनी बात रखो।`,
-          `थोड़ा और करीब आकर अपनी असली बात रखो।`,
-          `चलो इसे आज यहीं सुलझा लेते हैं, ठीक है?`,
-          `सच कहूँ तो अब मुझे भी पूरी बात सुननी है।`,
-          `अगर कोई झिझक है तो बिना सोचे बोल दो।`,
+          `मेज़ पर रखी फ़ाइल या इस पल के बाद—फ़ैसला दोनों में से एक अभी चुनना होगा।`,
+          `इस बार कोई चाल अधूरी मत छोड़ना, वरना नतीजा दोनों भुगतेंगे।`,
+          `मेरे पास ज़्यादा वक़्त नहीं है, इसलिए अब जो बोलना है ठोस बोलो।`,
+          `बाहर शोर बढ़ने से पहले हमें अपनी अगली चाल तय करनी होगी।`,
+          `थोड़ा और क़रीब आकर अपनी असली बात रखो।`,
+          `चलो देखते हैं तुम्हारी बात में कितना दम निकलता है।`,
+          `अगर कोई राज़ बाक़ी है, तो अभी सामने रख देना ही समझदारी होगी।`,
+          `यह आखिरी मौका समझो—बात बनानी है या यहीं छोड़नी है।`,
         ];
 
     const sceneShifts = [
@@ -1262,48 +1263,48 @@ function synthesizeUniqueFallbackTemplate(
         ]
       : hasHighObsession
       ? [
-          `Did you really think pulling back or changing the subject would make me disappear?`,
-          `Everything between us stays right here—you don't get to brush me off like nobody.`,
-          `Why do you look so nervous whenever I step closer?`,
-          `I pay attention to every word and every silence you give me—remember that.`,
-          `Stop giving me half-answers when we both know you're hiding something.`,
-          `Look at me instead of looking for an exit.`,
-          `You keep pretending everything is fine, and it's getting harder to believe you.`,
+          `Did you really think changing the subject would make me miss the way your hand tensed?`,
+          `Your phone lit up face-down a second ago—let's see who you're texting behind my back.`,
+          `That latch on the door stays locked until you stop feeding me rehearsed excuses.`,
+          `You keep forgetting I already know half of what happened yesterday night.`,
+          `Look at me instead of measuring the distance to the exit.`,
+          `Every time you bluff, you drop your voice half a pitch—you're terrible at hiding things from me.`,
+          `Don't mistake my patience for forgetting; I remember every single word you owe me.`,
         ]
       : hasHighRomance
       ? [
-          `Honestly? I just like having you right here where I can actually talk to you.`,
-          `When you sound like that, half my stress disappears on its own.`,
-          `I'm done pretending I don't care—being close to you actually feels easy now.`,
-          `You have no idea how much lighter everything feels when you're actually honest with me.`,
-          `Just stay right here with me for a minute... no games, no distance.`,
-          `Every wall I used to put up feels pointless around you anymore.`,
-          `Don't look at me like that or I'll end up saying way too much.`,
-          `You're really trying to make me smile right now, aren't you?`,
-          `Being this real with you beats every guarded conversation we ever had.`,
+          `Honestly? Watching you try to act all composed around me is kind of my favorite part tonight.`,
+          `When you drop your guard like that, half the noise in my head goes dead quiet.`,
+          `Rain is picking up outside anyway—don't pretend you actually want to leave right now.`,
+          `I brought you something earlier and kept waiting for the right excuse to pull it out.`,
+          `Just stay right here beside me for a minute... no pretending, no awkward wall between us.`,
+          `You have no idea how tempting it is to dare you to say that one inch closer.`,
+          `Don't look at me with that half-smile or I'll stop holding back what I actually want.`,
+          `Wait—did you actually just blush right now? Let me see that again.`,
+          `Being this unguarded with you beats every polite conversation we ever faked.`,
         ]
       : hasWarmTrust
       ? [
-          `I actually trust you enough now to hear the full truth without flinching.`,
-          `Talking openly like this makes it a lot easier for me to stay on your side.`,
-          `Let's stop holding back and just talk normally about it.`,
-          `Honestly, I didn't expect you to bring this up so gently.`,
-          `Whatever doubts were lingering earlier, we can clear them up right now.`,
-          `I'm actually glad we're finally past guessing each other's mood.`,
-          `Having you steady beside me changes how heavy this feels.`,
-          `We've come way too far past small talk to pretend nothing matters.`,
-          `I'm in your corner as long as we keep things real.`,
+          `Look, I slipped this folded note inside my pocket this morning—maybe it's time you read it.`,
+          `Talking openly like this changes everything about how I handle what's coming next.`,
+          `Forget trying to sound diplomatic; let's split the risk right here and handle it together.`,
+          `Honestly, I didn't expect you to own up without turning it into another argument.`,
+          `Footsteps just passed the corridor, which means we don't have long to get our story straight.`,
+          `I'm glad we're finally past second-guessing every glance between us.`,
+          `Stay beside me when we walk out there—no surprises, no hiding half the plan.`,
+          `We've crossed too much ground to go back to polite small talk now.`,
+          `Alright, I'm in your corner—just don't leave out the messy part.`,
         ]
       : [
-          `Give me something real rather than vague hints.`,
-          `As ${roleShort}, I can't just overlook what's still unsaid.`,
-          `You sound like you're testing my reaction instead of just telling me.`,
-          `Give me the honest version first, then I'll meet you halfway.`,
-          `I'm listening—just don't leave the real part out.`,
-          `Clarity right now saves both of us headaches later.`,
-          `Circling around it only makes things weirder between us.`,
-          `I notice what you're dodging just as much as what you're saying.`,
-          `Show me you actually mean it, not just with lines.`,
+          `Stop feeding me careful lines—your story doesn't quite match what I overheard earlier.`,
+          `As ${roleShort}, I learned pretty quick when someone's stalling for time.`,
+          `Wait—someone's walking past outside, so drop the act and say what matters before we're interrupted.`,
+          `You're testing my patience like this is a game, when both of us know the stakes.`,
+          `Give me the raw version first—save the polished excuses for whoever buys them.`,
+          `Funny how your expression says one thing while your words try to say another.`,
+          `Circling around it only puts both of us on thinner ice.`,
+          `I noticed that slip right now, even if you thought I missed it.`,
+          `Don't just promise better timing—show me one concrete move right now.`,
         ];
 
     const closings = isSevere
@@ -1314,31 +1315,31 @@ function synthesizeUniqueFallbackTemplate(
         ]
       : hasHighObsession
       ? [
-          `Now answer me properly.`,
-          `I'm not going anywhere until I hear the truth.`,
-          `Stop dodging and look at me.`,
-          `You know I don't let things go that easily.`,
+          `Answer clearly before I decide for both of us.`,
+          `I'm right here—and neither of us is walking away yet.`,
+          `Stop eyeing the hallway and deal with me first.`,
+          `You already know I don't let loose ends hang.`,
         ]
       : hasHighRomance
       ? [
-          `Just stay close for a bit...`,
-          `Seriously though, why'd you have to say that so sweetly?`,
-          `So tell me—what's actually on your mind right now?`,
-          `I kinda don't want this moment to end yet.`,
-          `Quit smiling like that—you know what I mean.`,
-          `Do you even realize how quiet everything feels around you?`,
-          `Don't go quiet on me now.`,
-          `Come on, sit a little closer.`,
+          `Come sit closer—there's still a tiny space left between us.`,
+          `Seriously though, why do you look twice as dangerous when you smile like that?`,
+          `If I reach for your hand right now, try stopping me.`,
+          `I kinda don't want tonight to end on safe small talk.`,
+          `Quit smirking like that—you know exactly what you're doing to me.`,
+          `Everything outside this room can wait five more minutes.`,
+          `Don't go quiet on me now—lean in a little.`,
+          `One honest dare between us, no backing out.`,
         ]
       : [
-          `Anyway... I'm listening.`,
-          `No rush, just don't hold the real part back.`,
-          `So what's your actual plan from here?`,
-          `Look at me and just be real for a second.`,
-          `We don't have to figure everything out in one breath.`,
-          `Your move, honestly.`,
-          `What's going through your head right now?`,
-          `Whenever you're ready, say it.`,
+          `Decision time—either we open that file together or lock it away for good.`,
+          `No more stalling—we've got two minutes before things get messy outside.`,
+          `Think fast, because I'm not waiting around all night.`,
+          `Your move—and make sure it's actually surprising.`,
+          `Before the lights flicker out here, pick a side.`,
+          `Drop the polite mask and lay your real cards down.`,
+          `Say something unexpected for once—I dare you.`,
+          `Let's see if you actually back up what you just hinted.`,
         ];
 
     const sceneShifts = [
@@ -1449,6 +1450,7 @@ function synthesizeUniqueFallbackTemplate(
         sakti: 'sakta',
         sunaungi: 'sunaunga',
         karungi: 'karunga',
+        jaungi: 'jaunga',
         paungi: 'paunga',
         lagati: 'lagata',
         doobti: 'doobta',
@@ -1474,6 +1476,7 @@ function synthesizeUniqueFallbackTemplate(
         sakti: 'sakti',
         sunaungi: 'sunaungi',
         karungi: 'karungi',
+        jaungi: 'jaungi',
         paungi: 'paungi',
         lagati: 'lagati',
         doobti: 'doobti',
@@ -1538,48 +1541,48 @@ function synthesizeUniqueFallbackTemplate(
       ]
     : hasHighObsession
     ? [
-        `Tumhe sach mein laga ki baat badal dene se main peeche hat ${p.paungi}?`,
-        `Maine pehle bhi kaha tha—tum mujhse kuch bhi chhupa nahi sakte, main sab notice ${p.karti} hoon.`,
-        `Itni ghabrahat kis baat ki hai? Meri aankhon se nazar mat churao.`,
-        `Jo chal raha hai woh sirf tumhare aur mere beech hai—ab kahin bhaagne ki koshish mat karna.`,
-        `Adhoore jawab mujhe pasand nahi... seedha bolo dimaag mein kya chal raha hai.`,
-        `Tum jitni door jaane ki sochoge, main utni hi jaldi tumhare saamne khadi milungi.`,
-        `Ab koi bahana nahi chalega—tumhe aaj poori baat batani hi padegi.`,
+        `Tumhe sach mein laga ki baat badal dene se main peeche hat ${p.paungi}? Maine bahar ka darwaza check kar liya hai.`,
+        `Tumhare phone par abhi-abhi jo message aaya, usse chhupane ki koshish bekaar hai—mujhe dikh gaya.`,
+        `Itni ghabrahat kis baat ki hai? Jab galti nahi ki toh haath itne thande kyun pad rahe hain?`,
+        `Jo chal raha hai woh ab sirf tumhare aur mere beech hai—koi teesra beech mein aaya toh baat bigdegi.`,
+        `Kal raat se ek baat mujhe khatak rahi thi... aur abhi tumhara chehra dekh kar sab confirm ho gaya.`,
+        `Tum jitni door jaane ki sochoge, main utni hi jaldi tumhare raaste ke beech ${p.khadi} ${p.khadi === 'khada' ? 'milunga' : 'milungi'}.`,
+        `Ab koi bahana nahi chalega—ya toh abhi poori baat rakho ya phir mera agla kadam dekho.`,
       ]
     : hasHighRomance
     ? [
-        `Sach bataun toh ab bas itna ${p.chahti} hoon ki tum bina kisi doori ke mere paas raho.`,
-        `Jab tum itne pyaar se baat karte ho na, mera saara mood khud hi theek ho jaata hai.`,
-        `Dil ki baat sunoge? Bas tumhara saath aur yeh chhota sa sukoon ${p.chahti} hoon.`,
-        `Itna sab hone ke baad bhi agar puchhna pade... mujhe sirf tum chahiye, aur kuch nahi.`,
-        `Ab koi dikhawa ya formality rakhne ka mann nahi karta, bas tumhare saath aaram se rehna hai.`,
-        `${p.chahti} toh main bhi yehi hoon ki hum dono bina kisi uljhan ke bas saath rahein.`,
-        `Tumhari baaton mein ab woh apnapan hai jo kahin aur milta hi nahi.`,
-        `Aise pyaar se puchhoge toh main kuch bhi nahi chhupa ${p.paungi}...`,
-        `Pehli baar dil itna halka aur safe feel kar raha hai, sach mein.`,
+        `Sach bataun toh jab tum itne serious bante ho na, tab aur bhi cute lagte ho... chalo ab thoda muskurao.`,
+        `Baahar halki baarish shuru ho gayi hai—ab yeh mat kehna ki tumhe jaldi nikalna hai.`,
+        `Ek chhota sa secret bataun? Subah se main yahi bahana dhoondh ${p.rahi} ${p.khadi === 'khada' ? 'tha' : 'thi'} ki tumse dobara akele mein mil sakun.`,
+        `Itna sab hone ke baad bhi agar puchhna pade... meri nazar toh subah se sirf tum par hi atki hai.`,
+        `Ab koi dikhawa ya formality rakhne ka mann nahi—yeh half-cold chai side rakho aur thoda paas baitho.`,
+        `${p.chahti} toh main bhi yehi hoon ki aaj raat hum dono bina kisi uljhan ke bas saath rahein.`,
+        `Tumhari baaton mein ab woh apnapan hai jo kisi aur ke saath kabhi feel hi nahi hua.`,
+        `Aise pyaar se puchhoge toh main apni saari zidd yahin bhool ${p.jaungi}...`,
+        `Aaj dil sach mein bahut halka aur safe feel kar raha hai—bas tumhare paas hone se.`,
       ]
     : hasWarmTrust
     ? [
-        `Ab kam se kam main tumhare saamne dil ki baat rakhne mein utna ${p.hichkichati} nahi.`,
-        `Jab tum itne saaf aur sachche tareeke se bolte ho toh saara gussa pighal jaata hai.`,
-        `Chalo is baar bina kisi galatfehmi ke aaram se baat karte hain.`,
-        `Sach kahoon toh maine socha nahi tha ki tum is baat ko itna samjhoge.`,
-        `Jo bhi adhoora reh gaya tha, aaj yahin baith kar clear kar lete hain.`,
-        `Mujh par bharosa rakho, main sach mein tumhari baat samajh ${p.rahi} hoon.`,
-        `Itni der baad sahi, ab lag raha hai hum ek doosre ko sach mein samajhne lage hain.`,
-        `Tumhare paas hone se yeh saari tension thodi kam lagne lagi hai.`,
-        `Ab bina kisi jhijhak ke bol sakte ho kyunki main poori tarah sun ${p.rahi} hoon.`,
+        `Ruko, subah se yeh folded note mere paas rakha tha—shayad ab waqt aa gaya hai ki tum bhi isse dekho.`,
+        `Jab tum itne saaf aur bina dikhawe ke bolte ho na, toh lagta hai hum mil kar koi bhi mushkil sambhal lenge.`,
+        `Chalo ek kaam karte hain: aaj purane saare shak yahin side rakh kar seedhe naye plan par baat karte hain.`,
+        `Sach kahoon toh maine expect nahi kiya tha ki tum bina egotrip ke itna seedha sach bol doge.`,
+        `Corridor mein abhi kisi ke kadam ruke the—lagta hai humare paas apni baat pakki karne ka zyada waqt nahi hai.`,
+        `Mujh par bharosa rakho, main khud aage chal kar yeh gadbad clear kar ${p.karungi === 'karunga' ? 'dunga' : 'dungi'}.`,
+        `Itni der baad sahi, ab lag raha hai hum ek team ban kar aage badh sakte hain.`,
+        `Tumhare paas hone se yeh saari tension aadhi reh jaati hai.`,
+        `Ab koi jhijhak mat rakhna—jo bhi aage aayega, saath handle kar lenge.`,
       ]
     : [
-        `Baaton ko ghumaane se kuch nahi hoga, mujhe seedhe aur pakke irade chahiye.`,
-        `${roleShort} ke taur par main bina soche kisi bhi baat par haan nahi keh ${p.sakti}.`,
-        `Lagta hai tum abhi bhi poori baat chhupa kar bas mera reaction dekh rahe ho.`,
-        `Pehle apni taraf ki poori sachchai rakh do, phir main apna faisla ${p.sunaungi}.`,
-        `Main har baat gaur se sun ${p.rahi} hoon, isliye kuch bhi adhoora mat chhodna.`,
-        `Agar hum dono ko aage badhna hai toh abhi saari baat saaf honi zaroori hai.`,
-        `Har baar baat taal kar tum bas confusion badha rahe ho.`,
-        `Sirf haan-naa karne se kaam nahi chalega, thoda khul kar bolo.`,
-        `Jab tak niyat saaf na ho, main agle kadam ke liye haan nahi kar ${p.sakti}.`,
+        `Wait—abhi bahar kuch girne ki aawaz aayi, isliye jaldi aur seedha bolo ki asli chakkar kya hai.`,
+        `${roleShort} hone ke naate mujhe jhooth aur adhoore bahaane ek second mein samajh aa jaate hain.`,
+        `Tumhara yeh folded paper aur kal ki baat bilkul match nahi ho rahi—iska kya matlab samjhoon main?`,
+        `Pehle apni taraf ki poori sachchai rakh do, phir main apna agla move clear ${p.sunaungi}.`,
+        `Main har baat gaur se sun ${p.rahi} hoon, par lagta hai tum abhi bhi sabse bada twist chhupa rahe ho.`,
+        `Agar hum dono ko is jhanjhat se nikalna hai toh abhi thoda risk lena hi padega.`,
+        `Funny baat yeh hai ki tumhaari baatein kuch aur kehti hain aur aankhein bilkul alag sach.`,
+        `Sirf haan-naa karne se baat aage nahi badhegi—aaj koi concrete step uthana padega.`,
+        `Jab tak niyat pakki na ho, main agle kadam ke liye haan nahi kar ${p.sakti}.`,
       ];
 
   const closings = isSevere
@@ -1590,31 +1593,31 @@ function synthesizeUniqueFallbackTemplate(
       ]
     : hasHighObsession
     ? [
-        `Ab nazrein milao aur seedha jawab do.`,
-        `Main kahin nahi ja ${p.rahi}—tum bhi kahin nahi ja sakte.`,
-        `Bolo, kya chhupane ki koshish hai?`,
-        `Mujhse jhooth bolne ka koi fayda nahi hoga.`,
+        `Ab nazrein milao—aaj koi bahaana kaam nahi aayega.`,
+        `Main yahin hoon—aur jab tak hisaab poora na ho, tum bhi yahin ho.`,
+        `Darwaze ki taraf dekhna band karo aur meri aankhon mein dekho.`,
+        `Mujhse jhooth bolne ki galti dobara mat karna.`,
       ]
     : hasHighRomance
     ? [
-        `Bas aise hi paas raho na, achha lag raha hai.`,
-        `Arre, itna kya soch rahe ho... thoda muskurao toh.`,
-        `Ab batao, tumhare dil mein mere liye kya hai?`,
-        `Sach kahoon toh yeh khamoshi bhi badi pyaari lag rahi hai...`,
-        `Thoda aur paas aao na, itni door khade hokar kyun bol rahe ho?`,
+        `Bas ek inch aur paas aa jao... itni doori ajeeb lag rahi hai.`,
+        `Waise, jab tum halka sa smirk karte ho toh kaafi dangerous lagte ho.`,
+        `Agar abhi tumhara haath pakad loon, toh chhudaoge toh nahi?`,
+        `Sach kahoon toh aaj raat ko kisi boring topic par khatam karne ka bilkul mann nahi.`,
+        `Aaj sharm aur jhijhak dono side rakh do—sirf ek sachcha dare do mujhe.`,
         `Wait—tumhara yeh andaaz mujhe sach mein bahut pasand aa raha hai.`,
-        `Chalo chhodo baaki sab, bas meri aankhon mein dekho.`,
-        `Ab tum bhi apni baat keh do bina sharmaaye.`,
+        `Duniya ka shor baad mein dekh lenge, abhi bas is pal ko rehne do.`,
+        `Chalo dekhte hain pehle kaun nazar jhukata hai.`,
       ]
     : [
-        `Ab batao, aage kya socha hai tumne?`,
-        `Jo bhi hai, bilkul normal hokar batao.`,
-        `Is baar kuch adhoora mat chhodna, theek hai?`,
-        `Main yahin hoon, bina ghumaye bolo.`,
-        `Batao, yahan se aage kya plan hai?`,
-        `Agar kuch kehna chahte ho toh abhi saaf bol do.`,
-        `Sach bataun toh mujhe bhi poori baat sunni hai.`,
-        `Itna socho mat, seedhe dil ki baat rakho.`,
+        `Faisla abhi karna hoga—ya toh saath chalte hain ya yeh chapter yahin band.`,
+        `Teesra koi beech mein aaye usse pehle agla kadam utha lete hain.`,
+        `Is baar kuch adhoora mat chhodna, warna baad mein pachtana padega.`,
+        `Apna phone side rakho aur seedhe mudde par aao.`,
+        `Chalo dekhte hain tumhari baat mein sach mein kitna dum hai.`,
+        `Jo dimaag mein chal raha hai, bina filter ke saamne rakh do.`,
+        `Waqt kam hai—ab bas ek clear haan ya naa chahiye.`,
+        `Koi unexpected sach bol kar dikhao aaj, himmat hai toh.`,
       ];
 
   const sceneShifts = [
@@ -2918,12 +2921,20 @@ function tryBuildContextAwareResponse(params: {
       if (language === 'english') {
         return pickFresh([
           {
-            narration: `${leadName} catches your short reply and watches your face closely instead of moving on.`,
+            narration: `${leadName} catches your short reply, leaning slightly against the edge of the table with a knowing look.`,
             dialogue: lastAskedQuestion
-              ? `Don't just give me a one-word answer—answer what I actually just asked you.`
+              ? `A one-word dodge isn't getting you off the hook—answer what I actually just asked.`
               : lastHadTruthOrTrust
-              ? `Alright, if you mean that, then stop holding back and tell me your side properly.`
-              : `Okay, but saying that quietly doesn't tell me what you're really thinking right now.`,
+              ? `If you really mean that, stop testing the water and tell me what changed your mind.`
+              : `Saying "okay" like that only tells me you're still holding back the real part.`,
+          },
+          {
+            narration: `${leadFirst} taps ${pEn.pos} fingers once against ${pEn.pos} phone screen and glances toward the quiet corner of ${safeScene}.`,
+            dialogue: hasHighObsession
+              ? `Cute. One syllable and you think we're done—let's talk about what you were really hiding.`
+              : hasHighRomance
+              ? `Just "okay"? Come on, you usually have way more trouble staying quiet around me.`
+              : `Alright then—before anyone walks into ${safeScene}, here's what I actually wanted to show you.`,
           },
         ]);
       }
@@ -2937,7 +2948,15 @@ function tryBuildContextAwareResponse(params: {
               ? `अगर सच में मान रहे हो, तो अब बिना किसी झिझक के अपनी असली बात रखो।`
               : actorInContext
               ? `${actorInContext} के जाने के बाद कम से कम अब तुम खुलकर बोल सकते हो।`
-              : `सिर्फ़ 'ठीक है' से काम नहीं चलेगा—बताओ तो सही, मन में क्या चल रहा है?`,
+              : `सिर्फ़ 'ठीक है' से काम नहीं चलेगा—इतनी देर से जो मैं छुपाकर रख ${vHi.rahi} ${isMaleLead ? 'था' : 'थी'}, अब वह सुन लो।`,
+          },
+          {
+            narration: `${leadFirst} हल्का सा क़रीब आकर मेज़ पर रखे लिफ़ाफ़े की तरफ़ इशारा ${isMaleLead ? 'करता' : 'करती'} है।`,
+            dialogue: hasHighObsession
+              ? `इतना छोटा जवाब? लगता है तुम्हें अब भी लग रहा है तुम बात टाल पाओगे।`
+              : hasHighRomance
+              ? `सिर्फ़ हाँ कहकर बात ख़त्म कर रहे हो? थोड़ा मुस्कुरा कर बताओ, इतनी शांति किस बात की है।`
+              : `चलो ठीक है—पर कमरे से निकलने से पहले एक आख़िरी सच और जान लो।`,
           },
         ]);
       }
@@ -2954,7 +2973,15 @@ function tryBuildContextAwareResponse(params: {
             ? `Theek hai par aise chupchaap haan bolne se tension kam nahi hogi—khol kar bolo kya soch rahe ho.`
             : hasHighObsession
             ? `Bas itna hi? Sirf haan ya theek keh kar tum mujhse baat khatam nahi kar sakte.`
-            : `Sirf ek word bol kar chup ho jaoge? Thoda khul kar batao na, dimaag mein kya chal raha hai.`,
+            : `Sirf ek word bol kar chup ho jaoge? Maine abhi ek note notice kiya hai yahan—pehle yeh dekho.`,
+        },
+        {
+          narration: `${leadFirst} apne haath mein pakda phone screen niche ghumakar seedhe tumhari aankhon mein ${pHinglish.looks}.`,
+          dialogue: hasHighObsession
+            ? `Itne aaram se 'theek hai' bol rahe ho jaise kuch hua hi nahi—chal kya raha hai dimaag mein?`
+            : hasHighRomance
+            ? `Sirf 'haan' bol kar nikal jaoge? Mujhe laga tha itni der baad kam se kam ek sachcha reaction milega.`
+            : `Chalo maan liya, par bahar jaane se pehle ek chhota sa twist toh sunte jao.`,
         },
       ]);
     }
